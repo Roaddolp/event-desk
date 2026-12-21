@@ -4,6 +4,11 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  const db=new PGlite(),enc='11111111-1111-4111-8111-111111111111',sup='22222222-2222-4222-8222-222222222222',other='33333333-3333-4333-8333-333333333333';
  try{await db.exec(`create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;insert into auth.users values('${enc}'),('${sup}'),('${other}');create table public.ed_test_members(user_id uuid primary key references auth.users(id),role text not null);insert into public.ed_test_members values('${enc}','encoder'),('${sup}','supervisor'),('${other}','encoder');alter table public.ed_test_members enable row level security;revoke all on public.ed_test_members from public,anon,authenticated;grant select on public.ed_test_members to authenticated;create policy own_member on public.ed_test_members for select to authenticated using(user_id=auth.uid());delete from public.ed_test_members where user_id='${other}';`);
  for(const f of ['001-dashboard-drafts.sql','002-submit-batch.sql'])await db.exec(await readFile(new URL('../database/'+f,import.meta.url),'utf8'));
+ const adoption=await readFile(new URL('../../supabase/migrations/20261221000100_adopt_existing_development_database.sql',import.meta.url),'utf8');
+ await db.exec(adoption);
+ await db.exec('alter table public.ed_v1_events disable row level security');
+ await assert.rejects(()=>db.exec(adoption),/row security is disabled/);
+ await db.exec('alter table public.ed_v1_events enable row level security');
  const id=(await db.query<{id:string}>('select id from ed_v1_batches')).rows[0].id;
  await db.exec(`insert into public.ed_test_members values('${other}','encoder');`);
  async function as(uid:string){await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[uid]);await db.exec('set role authenticated');}

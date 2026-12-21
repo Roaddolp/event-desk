@@ -2,6 +2,9 @@
 /*
 !/.gitignore
 !/.github/
+!/supabase/
+supabase/.temp/
+supabase/.branches/
 !/event-desk-app/
 event-desk-app/node_modules/
 event-desk-app/dist/
