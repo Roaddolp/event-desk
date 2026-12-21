@@ -31,4 +31,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: '95374f633153a51f23550379750cbd86'
           workingDirectory: event-desk-app
-          command: pages deploy dist --project-name=event-desk-workspacev1 --branch=main
+          command: pages deploy dist --project-name=event-desk-appv1 --branch=main
