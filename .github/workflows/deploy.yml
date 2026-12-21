@@ -1,0 +1,34 @@
+name: Test and deploy Event Desk
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['event-desk-app/**', '.github/workflows/deploy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: event-desk-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: event-desk-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Deploy existing Pages project
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: '95374f633153a51f23550379750cbd86'
+          workingDirectory: event-desk-app
+          command: pages deploy dist --project-name=event-desk-workspacev1 --branch=main

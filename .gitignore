@@ -1,6 +1,7 @@
 # Only the new application belongs in this repository.
 /*
 !/.gitignore
+!/.github/
 !/event-desk-app/
 event-desk-app/node_modules/
 event-desk-app/dist/
