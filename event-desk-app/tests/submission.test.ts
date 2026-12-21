@@ -9,7 +9,12 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await db.exec('alter table public.ed_v1_events disable row level security');
  await assert.rejects(()=>db.exec(adoption),/row security is disabled/);
  await db.exec('alter table public.ed_v1_events enable row level security');
- const id=(await db.query<{id:string}>('select id from ed_v1_batches')).rows[0].id;
+ const fixture=await readFile(new URL('../../supabase/migrations/20261221000200_add_dummy_submission_batch.sql',import.meta.url),'utf8');
+ await db.exec(fixture);
+ assert.equal((await db.query('select * from ed_v1_events')).rows.length,40);
+ assert.equal((await db.query("select city,count(*) from ed_v1_events group by city having count(*)=5")).rows.length,8);
+ assert.equal((await db.query("select * from ed_v1_events where status<>'draft'")).rows.length,0);
+ const id=(await db.query<{id:string}>("select id from ed_v1_batches where label='Dummy weekly assignment'")).rows[0].id;
  await db.exec(`insert into public.ed_test_members values('${other}','encoder');`);
  async function as(uid:string){await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[uid]);await db.exec('set role authenticated');}
  const snapshot=async()=>(await db.query<{id:string;version:number}>('select id,version from ed_v1_events where batch_id=$1 order by id',[id])).rows;
