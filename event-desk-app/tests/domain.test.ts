@@ -1,0 +1,7 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {blank,demoBatch,demoEvents,missing,summarize,validateDraft} from '../src/domain.ts';
+test('link-only draft allowed; completeness is separate from save',()=>{const d={...blank(),source_url:'https://example.com/a'};assert.deepEqual(validateDraft(d,demoBatch),[]);assert.equal(missing(d).length,6);});
+test('invalid scheme, credentials and dates are rejected',()=>{for(const source_url of ['javascript:alert(1)','https://user:pass@example.com','bad-url'])assert(validateDraft({...blank(),source_url},demoBatch).length);assert(validateDraft({...blank(),source_url:'https://example.com',start_date:'2027-01-01'},demoBatch).length);assert(validateDraft({...blank(),source_url:'https://example.com',start_date:'2027-01-05',end_date:'2027-01-03'},demoBatch).length);});
+test('inclusive assignment dates valid; supported multiple categories',()=>assert.deepEqual(validateDraft({...blank(),source_url:'https://example.com',start_date:demoBatch.start_date,end_date:demoBatch.end_date,categories:['Family','Art']},demoBatch),[]));
+test('duplicates and unknown categories rejected',()=>{assert(validateDraft({...blank(),source_url:'https://example.com',categories:['Art','Art']},demoBatch).length);assert(validateDraft({...blank(),source_url:'https://example.com',categories:['Other']},demoBatch).length);});
+test('complete drafts do not count as submitted',()=>{assert.deepEqual(summarize(demoEvents()),{total:2,drafts:2,ready:1,submitted:0});assert.equal(summarize(demoEvents(),'Perth').ready,0);});

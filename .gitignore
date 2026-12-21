@@ -1,0 +1,10 @@
+# Only the new application belongs in this repository.
+/*
+!/.gitignore
+!/event-desk-app/
+event-desk-app/node_modules/
+event-desk-app/dist/
+event-desk-app/*.zip
+event-desk-app/*.log
+event-desk-app/.env*
+event-desk-app/scripts/wire-submission.cjs
