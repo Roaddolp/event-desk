@@ -38,5 +38,29 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await assert.rejects(()=>db.query("insert into ed_v1_events(batch_id,created_by,city,source_url) values($1,$2,'Melbourne','https://example.com/after')",[id,enc]),/already submitted/);
  await as(sup);const visible=(await db.query<{id:string}>('select id from ed_v1_events order by id')).rows;assert.deepEqual(visible.map(e=>e.id),current.map(e=>e.id));
  assert((await db.query('select submitted_at,submitted_by from ed_v1_batches where id=$1',[id])).rows[0]);
+
+ await db.exec('reset role');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221000300_event_reviews.sql',import.meta.url),'utf8'));
+ const target=current[0].id;
+ const getEvent=async()=>(await db.query<any>('select * from ed_v1_events where id=$1',[target])).rows[0];
+ const review=async(action:string,feedback='',details:unknown=null,version?:number)=>{const event=await getEvent();return db.query('select ed_v1_review_event($1,$2,$3,$4,$5::jsonb)',[target,version??event.version,action,feedback,details===null?null:JSON.stringify(details)]);};
+ await as(enc);await assert.rejects(()=>review('approve'),/Supervisor only/);
+ await as(sup);await assert.rejects(()=>review('request_changes','  '),/Explain/);
+ await review('request_changes','Please clarify the venue.');
+ const before=await getEvent();
+ await as(enc);const correction={...before,venue:'Corrected example venue'};
+ await review('save_correction','',correction);
+ await as(sup);assert.equal((await getEvent()).venue,before.venue);
+ assert.equal((await db.query('select * from ed_v1_corrections')).rows.length,0);
+ await assert.rejects(()=>review('resubmit','',correction),/Assigned encoder only/);
+ await as(enc);assert.equal((await db.query('select * from ed_v1_corrections')).rows.length,1);
+ await assert.rejects(()=>review('resubmit','',{...correction,title:''}),/Complete all/);
+ await assert.rejects(()=>review('resubmit','',correction,before.version),/Record changed/);
+ await review('resubmit','',correction);
+ await as(sup);assert.equal((await getEvent()).venue,'Corrected example venue');
+ assert.equal((await getEvent()).review_state,'pending');
+ await review('approve');
+ await as(enc);await assert.rejects(()=>review('save_correction','',correction),/Only returned/);
+ assert.equal((await db.query('select * from ed_v1_review_history where event_id=$1',[target])).rows.length,3);
  }finally{await db.close();}
 });
