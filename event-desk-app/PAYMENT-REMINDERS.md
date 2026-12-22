@@ -57,3 +57,9 @@ day skips existing attempts, including uncertain attempts. Test delivery records
 use a separate kind and cannot consume Sunday reminder attempts. The app shows
 scheduled delivery status only. No SMTP connection is made by dry runs.
 Regular Sunday scheduling and enablement are unchanged.
+
+Troubleshooting Gmail: choose check_gmail_login_only=true in a manual run.
+This takes priority over send inputs, checks Gmail authentication without submitting
+a message, and does not access the database or alter prior delivery attempts.
+Errors report fixed codes only; never raw provider responses or addresses.
+Do not reset uncertain send attempts to retry. Check inbox/spam first.

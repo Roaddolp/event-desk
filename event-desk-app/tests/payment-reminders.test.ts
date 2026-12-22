@@ -6,7 +6,13 @@ import {databaseTLS} from '../scripts/database-tls.mjs';
 import {paymentFollowup,emailDraftLink} from '../src/payment-reminders.ts';
 import {demoBatch} from '../src/domain.ts';
 // @ts-ignore Shared pure JS scheduler helper.
-import {sundayWindow,reminderMessage,failureDiagnostic,deliveryMode,dummyCandidate,dummyMessage} from '../scripts/payment-reminder-core.mjs';
+import {sundayWindow,reminderMessage,failureDiagnostic,deliveryMode,dummyCandidate,dummyMessage,smtpFailure} from '../scripts/payment-reminder-core.mjs';
+test('SMTP diagnostics accept fixed codes only, never child-process output',()=>{
+ assert.equal(smtpFailure({stdout:'{"code":"SMTP_AUTH_REJECTED"}'}).code,'SMTP_AUTH_REJECTED');
+ assert.equal(smtpFailure({stdout:'{"code":"secret@example.com"}'}).code,'SMTP_UNCLASSIFIED');
+ assert.equal(smtpFailure({stdout:'secret raw traceback'}).code,'SMTP_UNCLASSIFIED');
+ assert(failureDiagnostic('Gmail login',{code:'SMTP_AUTH_REJECTED'}).includes('matching App Password'));
+});
 test('manual dummy test bypasses only the time window and keeps dry-run and scheduled mode separate',()=>{
  const now=new Date('2027-01-05T17:00:00Z');
  const env={GITHUB_EVENT_NAME:'workflow_dispatch',DUMMY_TEST_MODE:'true',DUMMY_TEST_SEND:'true',REMINDER_SEND:'false'};

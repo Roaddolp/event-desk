@@ -4,6 +4,10 @@ on:
     - cron: '0 12 * * 0'
   workflow_dispatch:
     inputs:
+      check_gmail_login_only:
+        description: 'Check Gmail login only; never send email (takes priority)'
+        type: boolean
+        default: false
       send_dummy_test_email:
         description: 'Send dummy test email now (uncheck dry_run to send)'
         type: boolean
@@ -33,6 +37,7 @@ jobs:
       REMINDER_SEND: ${{ vars.PAYMENT_REMINDERS_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.dry_run == false) }}
       DUMMY_TEST_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.send_dummy_test_email == true }}
       DUMMY_TEST_SEND: ${{ github.event_name == 'workflow_dispatch' && inputs.send_dummy_test_email == true && inputs.dry_run == false }}
+      SMTP_CHECK_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.check_gmail_login_only == true }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,6 +49,8 @@ jobs:
       - run: npm ci
         working-directory: event-desk-app
       - run: python -m py_compile scripts/send-payment-email.py
+        working-directory: event-desk-app
+      - run: python scripts/test_payment_email.py
         working-directory: event-desk-app
       - run: node scripts/payment-reminders.mjs
         working-directory: event-desk-app

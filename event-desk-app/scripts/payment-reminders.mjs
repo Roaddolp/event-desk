@@ -2,7 +2,7 @@ import pg from 'pg';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {databaseTLS} from './database-tls.mjs';
-import {reminderMessage,candidatesSQL,failureDiagnostic,deliveryMode,dummyCandidate,dummyMessage} from './payment-reminder-core.mjs';
+import {reminderMessage,candidatesSQL,failureDiagnostic,deliveryMode,dummyCandidate,dummyMessage,smtpFailure} from './payment-reminder-core.mjs';
 let stage='configuration';
 let send=false,mode;
 const allow=new Set((process.env.PAYMENT_TEST_RECIPIENTS??'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean));
@@ -10,6 +10,14 @@ const ref=process.env.SUPABASE_PROJECT_ID??'',host=process.env.SUPABASE_POOLER_H
 let db;
 
 async function run(){
+ if(process.env.SMTP_CHECK_ONLY==='true'){
+  if(process.env.GITHUB_EVENT_NAME!=='workflow_dispatch')throw Error('Manual check only');
+  stage='Gmail login check (no email sending)';
+  if(!process.env.GMAIL_SENDER||!process.env.GMAIL_APP_PASSWORD)throw Error('Sender settings required');
+  const result=spawnSync('python3',[fileURLToPath(new URL('./send-payment-email.py',import.meta.url))],{input:JSON.stringify({check_only:true}),encoding:'utf8',timeout:40000,env:process.env});
+  if(result.status!==0)throw smtpFailure(result);
+  console.log('Gmail login successful. No message submitted; no database or delivery logs changed.');return;
+ }
  mode=deliveryMode(process.env);send=mode.send;
  if(!/^[a-z]{20}$/.test(ref)||!/^[-a-z0-9]+\.pooler\.supabase\.com$/.test(host))throw Error('Invalid database settings');
  if(send&&(!process.env.GMAIL_SENDER||!process.env.GMAIL_APP_PASSWORD||!allow.size))throw Error('Sender and explicit dummy-recipient allowlist required');
@@ -44,16 +52,16 @@ async function run(){
    if(!current||!allow.has(current.recipient_email)||(mode.test&&!dummyCandidate(current))){await db.query("update public.ed_v1_payment_reminders set status='skipped' where id=$1",[id]);await db.query('commit');skipped++;continue;}
    stage='SMTP acceptance';
    const result=spawnSync('python3',[fileURLToPath(new URL('./send-payment-email.py',import.meta.url))],{input:JSON.stringify({to:current.recipient_email,...(mode.test?dummyMessage(current):reminderMessage(current))}),encoding:'utf8',timeout:40000,env:process.env});
-   if(result.status!==0)throw Error('Email acceptance unconfirmed');
+   if(result.status!==0)throw smtpFailure(result);
    stage='delivery log update';
    await db.query("update public.ed_v1_payment_reminders set status='sent',sent_at=now() where id=$1",[id]);
    await db.query('commit');sent++;
-  }catch{
+  }catch(error){
    await db.query('rollback');
    await db.query("update public.ed_v1_payment_reminders set status='uncertain' where id=$1",[id]);
-   throw Error('Reminder acceptance uncertain; no automatic retry for this recipient and attempt date');
+   throw error;
   }
  }
  console.log(`Reminder run complete: ${sent} accepted by SMTP; ${skipped} skipped. Delivery to inbox is not guaranteed.`);
 }
-try{await run();}catch(error){console.error(failureDiagnostic(stage,error));console.error(send?'Automatic send mode: check the delivery log before retrying.':'DRY RUN failed before any email sending. No SMTP connection was attempted.');process.exitCode=1;}finally{await db?.end();}
+try{await run();}catch(error){console.error(failureDiagnostic(stage,error));console.error(process.env.SMTP_CHECK_ONLY==='true'?'Login-only check: no message submitted or delivery logs changed.':send?'Send mode: check Inbox/Spam and delivery logs before retrying.':'DRY RUN failed before any email sending. No SMTP connection was attempted.');process.exitCode=1;}finally{await db?.end();}
