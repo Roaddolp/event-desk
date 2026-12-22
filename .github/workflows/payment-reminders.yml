@@ -4,6 +4,10 @@ on:
     - cron: '0 12 * * 0'
   workflow_dispatch:
     inputs:
+      send_dummy_test_email:
+        description: 'Send dummy test email now (uncheck dry_run to send)'
+        type: boolean
+        default: false
       dry_run:
         description: 'Preview eligibility only; do not send email'
         type: boolean
@@ -27,6 +31,8 @@ jobs:
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
       PAYMENT_TEST_RECIPIENTS: ${{ secrets.PAYMENT_TEST_RECIPIENTS }}
       REMINDER_SEND: ${{ vars.PAYMENT_REMINDERS_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.dry_run == false) }}
+      DUMMY_TEST_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.send_dummy_test_email == true }}
+      DUMMY_TEST_SEND: ${{ github.event_name == 'workflow_dispatch' && inputs.send_dummy_test_email == true && inputs.dry_run == false }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

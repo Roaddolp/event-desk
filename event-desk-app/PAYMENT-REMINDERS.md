@@ -45,3 +45,15 @@ The reminder worker validates the PEM before connecting and uses it as the trust
 CA with certificate and hostname verification enabled. Missing/invalid certificates
 stop the worker before any database connection or email. Never disable TLS verification.
 Rerun the workflow on main with dry_run checked after saving the secret.
+
+Manual dummy test (available any day):
+Wait for migration 016 to deploy. Run the reminder workflow on main, check
+send_dummy_test_email and uncheck dry_run. This does not require or enable
+PAYMENT_REMINDERS_ENABLED. Only the exact isolated unpaid email-test fixture
+with dummy_only=true is eligible, still intersected with member emails and the
+PAYMENT_TEST_RECIPIENTS allowlist (maximum two recipients). The subject says
+[DUMMY TEST]. One attempt per fixture/recipient/Philippine date; rerunning the same
+day skips existing attempts, including uncertain attempts. Test delivery records
+use a separate kind and cannot consume Sunday reminder attempts. The app shows
+scheduled delivery status only. No SMTP connection is made by dry runs.
+Regular Sunday scheduling and enablement are unchanged.

@@ -6,7 +6,21 @@ import {databaseTLS} from '../scripts/database-tls.mjs';
 import {paymentFollowup,emailDraftLink} from '../src/payment-reminders.ts';
 import {demoBatch} from '../src/domain.ts';
 // @ts-ignore Shared pure JS scheduler helper.
-import {sundayWindow,reminderMessage,failureDiagnostic} from '../scripts/payment-reminder-core.mjs';
+import {sundayWindow,reminderMessage,failureDiagnostic,deliveryMode,dummyCandidate,dummyMessage} from '../scripts/payment-reminder-core.mjs';
+test('manual dummy test bypasses only the time window and keeps dry-run and scheduled mode separate',()=>{
+ const now=new Date('2027-01-05T17:00:00Z');
+ const env={GITHUB_EVENT_NAME:'workflow_dispatch',DUMMY_TEST_MODE:'true',DUMMY_TEST_SEND:'true',REMINDER_SEND:'false'};
+ assert.deepEqual(deliveryMode(env,now),{test:true,send:true,kind:'dummy_test',date:'2027-01-06'});
+ assert.equal(deliveryMode({...env,DUMMY_TEST_SEND:'false',REMINDER_SEND:'true'},now).send,false);
+ assert.throws(()=>deliveryMode({...env,GITHUB_EVENT_NAME:'schedule'},now));
+ assert.equal(deliveryMode({REMINDER_SEND:'true'},now).date,null);
+ assert.equal(deliveryMode({REMINDER_SEND:'true'},new Date('2027-01-03T12:00:00Z')).date,'2027-01-03');
+ assert(dummyCandidate({dummy_only:true,label:'[DUMMY] Unpaid email reminder test - 40 events'}));
+ assert(!dummyCandidate({dummy_only:false,label:'[DUMMY] Unpaid email reminder test - 40 events'}));
+ assert(!dummyCandidate({dummy_only:true,label:'Current work'}));
+ const message=dummyMessage({label:'Dummy batch',start_date:'2027-01-01',end_date:'2027-01-07',amount:null});
+ assert(message.subject.startsWith('[DUMMY TEST]'));assert(message.body.includes('manually requested dummy email test'));
+});
 test('database certificate is required and never disables certificate verification',()=>{
  assert.throws(()=>databaseTLS(undefined),{code:'DATABASE_CA_REQUIRED'});
  assert.throws(()=>databaseTLS('not a certificate'),{code:'DATABASE_CA_INVALID'});

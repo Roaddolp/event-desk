@@ -271,5 +271,10 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query("select current_setting('request.jwt.claim.sub',true) as subject")).rows[0].subject, sup);
  await assert.rejects(()=>db.exec(unpaidFixture),/already exists/);await db.exec('rollback');
  assert.deepEqual(await existing(),afterFixture);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221001600_separate_dummy_email_attempts.sql',import.meta.url),'utf8'));
+ assert.equal((await db.query('select delivery_kind from ed_v1_payment_reminders where batch_id=$1',[id])).rows[0].delivery_kind,'scheduled');
+ await db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,delivery_kind,status) values($1,$2,'2027-01-03','dummy_test','attempting')",[id,enc]);
+ await assert.rejects(()=>db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,delivery_kind,status) values($1,$2,'2027-01-03','dummy_test','attempting')",[id,enc]),/duplicate key/);
+ assert.equal((await db.query('select * from ed_v1_payment_reminders where batch_id=$1',[id])).rows.length,2);
  }finally{await db.close();}
 });
