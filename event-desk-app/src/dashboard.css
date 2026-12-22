@@ -1,0 +1,2 @@
+.dashboard-progress{display:grid;grid-template-columns:1fr 1fr;gap:18px 28px;margin:20px 0}.dashboard-progress p{display:flex;gap:8px;align-items:center}.dashboard-progress b{margin-left:auto}.dashboard-progress progress{margin:8px 0}.status-dashboard .assignment-panel button{margin-top:14px}.status-dashboard ul{padding-left:22px;line-height:1.9}.status-dashboard>h2{margin:28px 0 18px}@media(max-width:760px){.dashboard-progress{grid-template-columns:1fr}}
+@media(max-width:760px){nav{flex-wrap:wrap;gap:8px}nav button{margin:0}}

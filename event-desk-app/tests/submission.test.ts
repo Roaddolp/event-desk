@@ -139,5 +139,15 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await assert.rejects(()=>db.query('update ed_v1_payments set paid=false'),/permission denied/);
  await as(other);assert.equal((await db.query('select * from ed_v1_payments where batch_id=$1',[newBatch])).rows.length,0);
  assert.equal((await db.query('select * from storage.objects where name=$1',[proofPath])).rows.length,0);
+
+ await db.exec('reset role');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221000800_progress_and_peso.sql',import.meta.url),'utf8'));
+ await as(sup);const progress=(await db.query<any>('select * from ed_v1_batch_progress($1)',[fixtureId])).rows;
+ assert.equal(progress.length,8);assert.equal(Object.keys(progress[0]).includes('title'),false);
+ assert.equal(progress.reduce((n,r)=>n+Number(r.saved),0),40);
+ await assert.rejects(()=>db.query('select * from ed_v1_batch_progress($1)',[crypto.randomUUID()]),/Assignment unavailable/);
+ await as(other);await assert.rejects(()=>db.query('select * from ed_v1_batch_progress($1)',[newBatch]),/Assignment unavailable/);
+ await as(enc);await assert.rejects(()=>db.query("select ed_v1_save_payment($1,2,100,'USD','2027-01-21',$2,true)",[newBatch,proofPath]),/payment_currency_peso_only/);
+ assert.equal((await db.query('select currency from ed_v1_payments where batch_id=$1',[newBatch])).rows[0].currency,'PHP');
  }finally{await db.close();}
 });

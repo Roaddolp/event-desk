@@ -31,6 +31,13 @@ files; cleanup and proof deletion are not automated. Previous files and payment
 snapshots are preserved. No external transfers or notifications are performed.
 Local tests simulate the Storage catalog/RLS; actual hosted upload enforcement and
 signed-link behavior must be checked with dummy files after deployment.
+
+Navigation separates Dashboard summaries, Events/reviews, Payments, and supervisor
+Assignments. The progress RPC exposes only per-city aggregate counts, including
+private-draft progress, to the assigned encoder or supervisor. Draft contents stay
+protected by existing event RLS. Percentages use the forty-event assignment target.
+Payments are now PHP-only; migration stops if a foreign-currency record exists
+rather than relabeling its amount. Existing PHP amounts and proof paths are retained.
 No reset, automatic rollback, seed, or configuration push is performed. A database
 change can succeed before a later site deployment fails; prefer additive changes
 compatible with the previous app version. Credentials stay in GitHub Secrets.
