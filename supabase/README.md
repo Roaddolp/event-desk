@@ -52,6 +52,19 @@ also requires an active assignment. Existing files remain readable to authorized
 accounts. Archive does not release the date range for duplicate assignment creation.
 Restore retains event/payment/review statuses and re-enables the same permissions.
 No permanent deletion or proof cleanup is part of archive/restore.
+
+Permanent deletion is a separate supervisor-only flow for archived assignments.
+Preview reports affected records and all bucket objects under the batch prefix,
+including unlinked uploads. Exact-name confirmation starts deletion, locks out
+restore, and enables supervisor Storage API cleanup for that prefix only. The
+frontend removes files in chunks, then finalizes database deletion transactionally
+only if no proof objects remain. Failed cleanup leaves an archived deletion-in-
+progress assignment for retry; it cannot be rolled back after files were removed.
+No proof bytes are deleted by SQL. Storage API performs file cleanup. Original
+Facebook reference links and other assignments are not touched. The local test
+fixture validates metadata/RLS and interruption retry; hosted file removal still
+needs a disposable dummy-file test. Platform backup retention is outside app undo.
+Archive tabs are shown in supervisor Assignments and encoder Event drafts only.
 No reset, automatic rollback, seed, or configuration push is performed. A database
 change can succeed before a later site deployment fails; prefer additive changes
 compatible with the previous app version. Credentials stay in GitHub Secrets.

@@ -199,5 +199,36 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await db.query("insert into ed_v1_events(batch_id,created_by,city,source_url) values($1,$2,'Melbourne','https://example.com/restored')",[newBatch,enc]);
  await as(sup);await db.query("select ed_v1_review_event($1,$2,'approve','',null)",[pendingArchive.id,pendingArchive.version]);
  assert.equal((await db.query("select * from ed_v1_assignment_history where batch_id=$1",[fixtureId])).rows.length,2);
+
+ await db.exec('reset role');await db.exec('grant delete on storage.objects to authenticated');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221001300_permanent_assignment_delete.sql',import.meta.url),'utf8'));
+ const deleteRpc=(action:string,name='')=>db.query<{result:any}>('select ed_v1_delete_assignment($1,$2,$3) as result',[fixtureId,action,name]);
+ await as(sup);await assert.rejects(()=>deleteRpc('start','wrong'),/Archive the assignment/);
+ await as(enc);const deleteProof=fixtureId+'/dummy-proof.png',oldProof=fixtureId+'/old-orphan.png';
+ await db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1),('event-desk-payment-proofs',$2)",[deleteProof,oldProof]);
+ await db.query("select ed_v1_save_payment($1,0,100,'PHP','2027-01-21',$2,true)",[fixtureId,deleteProof]);
+ const returnedForDelete=(await db.query<any>('select * from ed_v1_events where id=$1',[returnedArchive.id])).rows[0];
+ await db.query("select ed_v1_review_event($1,$2,'save_correction','',$3::jsonb)",[returnedForDelete.id,returnedForDelete.version,JSON.stringify(returnedForDelete)]);
+ await assert.rejects(()=>deleteRpc('preview'),/Supervisor only/);
+ await as(sup);await db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/delete-fixture')",[melbourne[2].id]);
+ await archive(fixtureId,true,false);
+ const label=(await db.query<{label:string}>('select label from ed_v1_batches where id=$1',[fixtureId])).rows[0].label;
+ const preview=(await deleteRpc('preview')).rows[0].result;assert.equal(preview.events,40);assert.equal(preview.proofs,2);assert.equal(preview.payments,1);assert.equal(preview.corrections,1);assert.equal(preview.publications,1);
+ await assert.rejects(()=>deleteRpc('start','wrong'),/exact assignment name/);
+ await assert.rejects(()=>deleteRpc('finish',label),/Confirm permanent deletion first/);
+ assert.equal((await db.query('delete from storage.objects where name=$1 returning name',[deleteProof])).rows.length,0);
+ const started=(await deleteRpc('start',label)).rows[0].result;assert.equal(started.proof_paths.length,2);
+ await assert.rejects(()=>archive(fixtureId,false,true),/Permanent deletion started/);
+ await assert.rejects(()=>deleteRpc('finish',label),/Proof cleanup incomplete/);
+ await as(enc);assert.equal((await db.query('delete from storage.objects where name=$1 returning name',[deleteProof])).rows.length,0);
+ await as(sup);await db.query('delete from storage.objects where name=$1',[deleteProof]);
+ assert.equal((await deleteRpc('start',label)).rows[0].result.proofs,1);
+ await db.query('delete from storage.objects where name=$1',[oldProof]);
+ assert.equal((await deleteRpc('finish',label)).rows[0].result.deleted,true);
+ for(const table of ['ed_v1_events','ed_v1_payments','ed_v1_payment_history','ed_v1_assignment_history'])assert.equal((await db.query('select * from '+table+' where batch_id=$1',[fixtureId])).rows.length,0);
+ assert.equal((await db.query('select * from ed_v1_batches where id=$1',[fixtureId])).rows.length,0);
+ assert.equal((await db.query('select * from ed_v1_payments where batch_id=$1',[newBatch])).rows.length,1);
+ assert.equal((await db.query('select * from storage.objects where name=$1',[proofPath])).rows.length,1);
+ assert((await db.query('select * from ed_v1_publications where event_id=$1',[target])).rows.length>0);
  }finally{await db.close();}
 });
