@@ -1,7 +1,8 @@
 import pg from 'pg';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {sundayWindow,reminderMessage,candidatesSQL} from './payment-reminder-core.mjs';
+import {sundayWindow,reminderMessage,candidatesSQL,failureDiagnostic} from './payment-reminder-core.mjs';
+let stage='configuration';
 const send=process.env.REMINDER_SEND==='true',sunday=sundayWindow();
 const allow=new Set((process.env.PAYMENT_TEST_RECIPIENTS??'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean));
 const ref=process.env.SUPABASE_PROJECT_ID??'',host=process.env.SUPABASE_POOLER_HOST??'';
@@ -10,7 +11,11 @@ const db=new pg.Client({host,port:5432,user:`postgres.${ref}`,database:'postgres
 async function run(){
  if(!/^[a-z]{20}$/.test(ref)||!/^[-a-z0-9]+\.pooler\.supabase\.com$/.test(host))throw Error('Invalid database settings');
  if(send&&(!process.env.GMAIL_SENDER||!process.env.GMAIL_APP_PASSWORD||!allow.size))throw Error('Sender and explicit dummy-recipient allowlist required');
+ stage='database connection';
+ console.log('Checking database connection (TLS verification enabled).');
  await db.connect();
+ stage='eligibility query';
+ console.log('Database connected. Checking eligible batches and dummy recipients.');
  const candidates=(await db.query(candidatesSQL)).rows.filter(r=>allow.has(r.recipient_email));
  if(!send){console.log(`DRY RUN: ${candidates.length} allowed batch-recipient pairs; Sunday sending window ${sunday?'open':'closed'}. No email sent or delivery log written.`);return;}
  if(!sunday){console.log('Outside Sunday 8 PM–midnight Philippine time. No email sent.');return;}
@@ -19,10 +24,12 @@ async function run(){
  for(const row of candidates){
   // Persist an attempt before SMTP. A crash/ambiguous response must not trigger
   // another automatic attempt for this batch/recipient/Sunday.
+  stage='attempt reservation';
   const claim=await db.query(`insert into public.ed_v1_payment_reminders(batch_id,recipient_id,sunday,status) values($1,$2,$3,'attempting') on conflict(batch_id,recipient_id,sunday) do nothing returning id`,[row.id,row.recipient_id,sunday]);
   if(!claim.rowCount){skipped++;continue;}
   const id=claim.rows[0].id;
   try{
+   stage='eligibility recheck';
    await db.query('begin');
    // Lock the batch and payment while checking/sending, so paid/archive/delete
    // transitions cannot overtake this decision.
@@ -30,8 +37,10 @@ async function run(){
    await db.query('select batch_id from public.ed_v1_payments where batch_id=$1 for update',[row.id]);
    const current=(await db.query(`select * from (${candidatesSQL}) eligible where id=$1 and recipient_id=$2`,[row.id,row.recipient_id])).rows[0];
    if(!current||!allow.has(current.recipient_email)){await db.query("update public.ed_v1_payment_reminders set status='skipped' where id=$1",[id]);await db.query('commit');skipped++;continue;}
+   stage='SMTP acceptance';
    const result=spawnSync('python3',[fileURLToPath(new URL('./send-payment-email.py',import.meta.url))],{input:JSON.stringify({to:current.recipient_email,...reminderMessage(current)}),encoding:'utf8',timeout:40000,env:process.env});
    if(result.status!==0)throw Error('Email acceptance unconfirmed');
+   stage='delivery log update';
    await db.query("update public.ed_v1_payment_reminders set status='sent',sent_at=now() where id=$1",[id]);
    await db.query('commit');sent++;
   }catch{
@@ -42,4 +51,4 @@ async function run(){
  }
  console.log(`Reminder run complete: ${sent} accepted by SMTP; ${skipped} skipped. Delivery to inbox is not guaranteed.`);
 }
-try{await run();}catch{console.error('Reminder run failed. Check sender, database and allowlist configuration. An ambiguous email attempt will not be retried automatically this Sunday.');process.exitCode=1;}finally{await db.end();}
+try{await run();}catch(error){console.error(failureDiagnostic(stage,error));console.error(send?'Automatic send mode: check the delivery log before retrying.':'DRY RUN failed before any email sending. No SMTP connection was attempted.');process.exitCode=1;}finally{await db.end();}
