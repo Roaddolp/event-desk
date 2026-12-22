@@ -243,5 +243,33 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await db.exec('reset role');await db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,status) values($1,$2,'2027-01-03','attempting')",[id,enc]);
  await assert.rejects(()=>db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,status) values($1,$2,'2027-01-03','attempting')",[id,enc]),/duplicate key/);
  await as(sup);assert.equal((await db.query('select * from ed_v1_payment_reminders where batch_id=$1',[id])).rows.length,1);
+ // Isolated unpaid fixture must preserve every existing batch, event and payment.
+ await db.exec('reset role');
+ await db.query('delete from ed_test_members where user_id=$1',[other]);
+ const existing=async()=>({
+  batches:(await db.query('select * from ed_v1_batches order by id')).rows,
+  events:(await db.query('select * from ed_v1_events order by id')).rows,
+  payments:(await db.query('select * from ed_v1_payments order by batch_id')).rows,
+  proofs:(await db.query('select * from storage.objects order by name')).rows
+ });
+ const beforeFixture=await existing();
+ const unpaidFixture=await readFile(new URL('../../supabase/migrations/20261221001500_dummy_unpaid_reminder_batch.sql',import.meta.url),'utf8');
+ await db.exec(unpaidFixture);
+ const afterFixture=await existing();
+ const added=afterFixture.batches.filter((b:any)=>!beforeFixture.batches.some((old:any)=>old.id===b.id)) as any[];
+ assert.equal(added.length,1);const reminderBatch=added[0];
+ assert(reminderBatch.submitted_at);assert.equal(reminderBatch.submitted_by,enc);assert.equal(reminderBatch.archived_at,null);
+ assert.equal(new Date(reminderBatch.start_date).getUTCDay(),1);
+ assert.equal(new Date(reminderBatch.end_date).getUTCDay(),0);
+ assert.deepEqual(afterFixture.batches.filter((b:any)=>b.id!==reminderBatch.id),beforeFixture.batches);
+ assert.deepEqual(afterFixture.events.filter((e:any)=>e.batch_id!==reminderBatch.id),beforeFixture.events);
+ assert.deepEqual(afterFixture.payments,beforeFixture.payments);assert.deepEqual(afterFixture.proofs,beforeFixture.proofs);
+ const fixtureEvents=afterFixture.events.filter((e:any)=>e.batch_id===reminderBatch.id) as any[];
+ assert.equal(fixtureEvents.length,40);assert(fixtureEvents.every(e=>e.status==='submitted'&&e.review_state==='pending'));
+ for(const city of new Set(fixtureEvents.map(e=>e.city)))assert.equal(fixtureEvents.filter(e=>e.city===city).length,5);
+ assert.equal((await db.query(candidatesSQL)).rows.filter((r:any)=>r.id===reminderBatch.id).length,2);
+ assert.equal((await db.query("select current_setting('request.jwt.claim.sub',true) as subject")).rows[0].subject, sup);
+ await assert.rejects(()=>db.exec(unpaidFixture),/already exists/);await db.exec('rollback');
+ assert.deepEqual(await existing(),afterFixture);
  }finally{await db.close();}
 });
