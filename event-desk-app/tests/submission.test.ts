@@ -175,5 +175,29 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await as(enc);await assert.rejects(()=>db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/456')",[target]),/Supervisor only/);
  await as(sup);await db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/456')",[target]);
  assert.equal((await db.query('select * from ed_v1_publications where event_id=$1',[target])).rows.length,2);
+
+ await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221001200_archive_assignments.sql',import.meta.url),'utf8'));
+ const archive=(batch:string,archived:boolean,expected:boolean)=>db.query('select ed_v1_archive_assignment($1,$2,$3)',[batch,archived,expected]);
+ await as(enc);await assert.rejects(()=>archive(fixtureId,true,false),/Supervisor only/);
+ await as(sup);await archive(fixtureId,true,false);
+ await assert.rejects(()=>archive(fixtureId,true,false),/Assignment changed/);
+ const pendingArchive=(await db.query<any>("select * from ed_v1_events where batch_id=$1 and city='Perth' and review_state='pending' limit 1",[fixtureId])).rows[0];
+ await assert.rejects(()=>db.query("select ed_v1_review_event($1,$2,'approve','',null)",[pendingArchive.id,pendingArchive.version]),/Archived assignment is read-only/);
+ const archivedSnapshot=(await db.query("select id,version from ed_v1_events where batch_id=$1 and city='Perth' and review_state='pending'",[fixtureId])).rows;
+ await assert.rejects(()=>cityApprove('Perth',archivedSnapshot),/Archived assignment is read-only/);
+ await assert.rejects(()=>db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/archived')",[melbourne[2].id]),/Archived assignment is read-only/);
+ await as(enc);const returnedArchive=(await db.query<any>("select * from ed_v1_events where batch_id=$1 and review_state='changes_requested'",[fixtureId])).rows[0];
+ await assert.rejects(()=>db.query("select ed_v1_review_event($1,$2,'save_correction','',$3::jsonb)",[returnedArchive.id,returnedArchive.version,JSON.stringify(returnedArchive)]),/Archived assignment is read-only/);
+ assert.equal((await db.query('select * from ed_v1_events where batch_id=$1',[fixtureId])).rows.length,40);
+ await as(sup);await archive(newBatch,true,false);
+ await as(enc);await assert.rejects(()=>savePayment(true,proofPath,2),/Archived assignment is read-only/);
+ await assert.rejects(()=>db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1)",[newBatch+'/archived.png']),/row-level security/);
+ await assert.rejects(()=>db.query("insert into ed_v1_events(batch_id,created_by,city,source_url) values($1,$2,'Melbourne','https://example.com/archived')",[newBatch,enc]),/Archived assignment is read-only/);
+ assert.equal((await db.query('select * from storage.objects where name=$1',[proofPath])).rows.length,1);
+ await as(sup);await archive(newBatch,false,true);await archive(fixtureId,false,true);
+ await as(enc);await savePayment(true,proofPath,2);
+ await db.query("insert into ed_v1_events(batch_id,created_by,city,source_url) values($1,$2,'Melbourne','https://example.com/restored')",[newBatch,enc]);
+ await as(sup);await db.query("select ed_v1_review_event($1,$2,'approve','',null)",[pendingArchive.id,pendingArchive.version]);
+ assert.equal((await db.query("select * from ed_v1_assignment_history where batch_id=$1",[fixtureId])).rows.length,2);
  }finally{await db.close();}
 });

@@ -44,6 +44,14 @@ read links; only supervisors can add/edit/archive/restore via the version-checke
 RPC. Duplicate city/URL pairs and non-HTTPS-facebook.com URLs are rejected. Archive
 is reversible; links are not deleted. This is a reference list, not a publishing
 integration, and does not verify whether a URL points to an actual Facebook page.
+
+Archive/restore: supervisor-only, with an expected-state check and audit entries.
+Archived assignments remain readable but reject event, correction, review,
+publication and payment writes through database triggers; the proof upload policy
+also requires an active assignment. Existing files remain readable to authorized
+accounts. Archive does not release the date range for duplicate assignment creation.
+Restore retains event/payment/review statuses and re-enables the same permissions.
+No permanent deletion or proof cleanup is part of archive/restore.
 No reset, automatic rollback, seed, or configuration push is performed. A database
 change can succeed before a later site deployment fails; prefer additive changes
 compatible with the previous app version. Credentials stay in GitHub Secrets.

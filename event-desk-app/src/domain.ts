@@ -1,7 +1,7 @@
 export const CITIES=['Melbourne','Perth','Houston','London','Brisbane','Sydney','Phoenix','Adelaide'] as const;
 export const CATEGORIES=['Art','Convention','Exhibition','Family','Festival','Food','Library','Market','Music','Outdoor','Pets','Sport','Theatre'] as const;
 export type Role='encoder'|'supervisor';
-export type Batch={id:string;label:string;start_date:string;end_date:string;assigned_to:string;submitted_at?:string|null;submitted_by?:string|null};
+export type Batch={id:string;label:string;start_date:string;end_date:string;assigned_to:string;archived_at?:string|null;archived_by?:string|null;submitted_at?:string|null;submitted_by?:string|null};
 export type EventRecord={id:string;batch_id:string;created_by:string;city:string;title:string;source_url:string;description:string;venue:string;start_date:string|null;end_date:string|null;categories:string[];status:'draft'|'submitted';review_state?:'pending'|'changes_requested'|'approved';version:number;updated_at:string};
 export type Draft=Pick<EventRecord,'city'|'title'|'source_url'|'description'|'venue'|'start_date'|'end_date'|'categories'>;
 export type EventFilter='all'|'drafts'|'incomplete'|'ready'|'awaiting_review'|'changes_requested'|'approved'|'missing_facebook'|'facebook_recorded';
