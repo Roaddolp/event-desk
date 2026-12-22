@@ -3,3 +3,5 @@ dist/
 *.log
 .env*
 *.zip
+__pycache__/
+*.pyc

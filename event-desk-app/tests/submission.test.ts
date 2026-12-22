@@ -230,5 +230,18 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query('select * from ed_v1_payments where batch_id=$1',[newBatch])).rows.length,1);
  assert.equal((await db.query('select * from storage.objects where name=$1',[proofPath])).rows.length,1);
  assert((await db.query('select * from ed_v1_publications where event_id=$1',[target])).rows.length>0);
+
+ await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221001400_payment_reminders.sql',import.meta.url),'utf8'));
+ await db.query("update auth.users set email='dummy-encoder@example.com' where id=$1",[enc]);await db.query("update auth.users set email='dummy-supervisor@example.com' where id=$1",[sup]);
+ const {candidatesSQL}=await import('../scripts/payment-reminder-core.mjs');
+ assert.equal((await db.query(candidatesSQL)).rows.length,2);
+ await as(sup);await assert.rejects(()=>db.query('select * from ed_v1_payment_followup_contacts($1)',[id]),/Assigned encoder only/);
+ await archive(id,true,false);await db.exec('reset role');assert.equal((await db.query(candidatesSQL)).rows.length,0);
+ await as(sup);await archive(id,false,true);
+ await as(enc);assert.equal((await db.query('select * from ed_v1_payment_followup_contacts($1)',[id])).rows.length,1);
+ await assert.rejects(()=>db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,status) values($1,$2,'2027-01-03','sent')",[id,enc]),/permission denied/);
+ await db.exec('reset role');await db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,status) values($1,$2,'2027-01-03','attempting')",[id,enc]);
+ await assert.rejects(()=>db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,status) values($1,$2,'2027-01-03','attempting')",[id,enc]),/duplicate key/);
+ await as(sup);assert.equal((await db.query('select * from ed_v1_payment_reminders where batch_id=$1',[id])).rows.length,1);
  }finally{await db.close();}
 });

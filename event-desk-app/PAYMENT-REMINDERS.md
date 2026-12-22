@@ -1,0 +1,38 @@
+Payment reminders — dummy-account test
+
+Sunday 20:00 Asia/Manila = Sunday 12:00 UTC. GitHub's scheduled job may be delayed
+or dropped under load; this is not an exact-time delivery guarantee. Runs delayed
+past Sunday midnight do not send a catch-up email. No due-date/overdue claim is
+inferred from inconsistent payment timing.
+
+Eligible: submitted, not marked paid, active, not being deleted. A missing payment
+record is unpaid. Recipients are the assigned encoder and supervisor members only,
+further restricted by an explicit dummy-email allowlist. Old unpaid active batches
+remain eligible on subsequent Sundays. Proof links and bank details are never sent.
+
+GitHub Secrets needed (never commit or paste into chat):
+- GMAIL_SENDER: sender Gmail address, with 2-Step Verification/App Password support.
+- GMAIL_APP_PASSWORD: Gmail app password, not the normal account password.
+- PAYMENT_TEST_RECIPIENTS: comma-separated dummy account emails already registered
+  as the encoder/supervisor. No fallback to arbitrary real recipient addresses.
+Existing database password and pooler variables are reused.
+
+GitHub Actions variable PAYMENT_REMINDERS_ENABLED must remain unset/false until
+sender/allowlist are reviewed. Manual workflow runs default to dry-run. Dry-run
+reads eligibility but does not contact Gmail, send emails or reserve delivery logs.
+Scheduled runs are disabled unless the variable is true. Manual actual sends also
+require the variable plus dry_run=false and the Sunday evening window.
+
+Worker reserves each batch/recipient/Sunday before SMTP. Automatic attempts are
+at-most-once per key, not exactly-once delivery: ambiguous failures/crashes are not
+automatically retried, avoiding duplicate messages. A sent status means SMTP
+accepted the message, not that it reached the inbox. Failures can use manual
+follow-up. Paid/archive state is rechecked under row locks before SMTP.
+
+The app's encoder follow-up opens an editable mailto draft addressed to supervisor
+accounts, or copies the message. The user reviews and sends it in their mail app.
+It does not trigger the automatic worker or claim the email was sent.
+
+Keep the existing $0 GitHub Actions spending budget and free service plans.
+No actual email has been sent by local tests. Live SMTP authentication, inbox
+delivery, allowlist configuration and scheduled timing require later verification.
