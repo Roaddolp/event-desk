@@ -1,0 +1,1 @@
+export function BatchScopeTabs({archived,onChange}:{archived:boolean;onChange:(value:boolean)=>void}){return <div className="payment-scope-tabs" role="group" aria-label="Payment assignment scope"><button aria-pressed={!archived} onClick={()=>onChange(false)}>Active</button><button aria-pressed={archived} onClick={()=>onChange(true)}>Archived</button></div>;}
