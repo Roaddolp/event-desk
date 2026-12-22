@@ -36,3 +36,12 @@ It does not trigger the automatic worker or claim the email was sent.
 Keep the existing $0 GitHub Actions spending budget and free service plans.
 No actual email has been sent by local tests. Live SMTP authentication, inbox
 delivery, allowlist configuration and scheduled timing require later verification.
+
+Database certificate setup:
+Download the server root certificate from Supabase Dashboard > Database Settings > SSL Configuration.
+Open the downloaded certificate in a text editor and save its complete PEM contents
+(including BEGIN CERTIFICATE and END CERTIFICATE) as GitHub Actions secret SUPABASE_DB_CA_CERT.
+The reminder worker validates the PEM before connecting and uses it as the trusted
+CA with certificate and hostname verification enabled. Missing/invalid certificates
+stop the worker before any database connection or email. Never disable TLS verification.
+Rerun the workflow on main with dry_run checked after saving the secret.

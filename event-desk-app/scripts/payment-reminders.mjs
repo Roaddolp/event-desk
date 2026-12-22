@@ -1,16 +1,18 @@
 import pg from 'pg';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {databaseTLS} from './database-tls.mjs';
 import {sundayWindow,reminderMessage,candidatesSQL,failureDiagnostic} from './payment-reminder-core.mjs';
 let stage='configuration';
 const send=process.env.REMINDER_SEND==='true',sunday=sundayWindow();
 const allow=new Set((process.env.PAYMENT_TEST_RECIPIENTS??'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean));
 const ref=process.env.SUPABASE_PROJECT_ID??'',host=process.env.SUPABASE_POOLER_HOST??'';
-const db=new pg.Client({host,port:5432,user:`postgres.${ref}`,database:'postgres',password:process.env.SUPABASE_DB_PASSWORD,ssl:{rejectUnauthorized:true},connectionTimeoutMillis:20000});
+let db;
 
 async function run(){
  if(!/^[a-z]{20}$/.test(ref)||!/^[-a-z0-9]+\.pooler\.supabase\.com$/.test(host))throw Error('Invalid database settings');
  if(send&&(!process.env.GMAIL_SENDER||!process.env.GMAIL_APP_PASSWORD||!allow.size))throw Error('Sender and explicit dummy-recipient allowlist required');
+ db=new pg.Client({host,port:5432,user:`postgres.${ref}`,database:'postgres',password:process.env.SUPABASE_DB_PASSWORD,ssl:databaseTLS(process.env.SUPABASE_DB_CA_CERT),connectionTimeoutMillis:20000});
  stage='database connection';
  console.log('Checking database connection (TLS verification enabled).');
  await db.connect();
@@ -51,4 +53,4 @@ async function run(){
  }
  console.log(`Reminder run complete: ${sent} accepted by SMTP; ${skipped} skipped. Delivery to inbox is not guaranteed.`);
 }
-try{await run();}catch(error){console.error(failureDiagnostic(stage,error));console.error(send?'Automatic send mode: check the delivery log before retrying.':'DRY RUN failed before any email sending. No SMTP connection was attempted.');process.exitCode=1;}finally{await db.end();}
+try{await run();}catch(error){console.error(failureDiagnostic(stage,error));console.error(send?'Automatic send mode: check the delivery log before retrying.':'DRY RUN failed before any email sending. No SMTP connection was attempted.');process.exitCode=1;}finally{await db?.end();}
