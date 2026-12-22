@@ -310,5 +310,56 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await assert.rejects(()=>db.query("update ed_v1_batches set working_start_date='2030-12-01' where id=$1",[scheduled]),/permission denied/);
  await assert.rejects(()=>db.query("insert into ed_v1_events(batch_id,created_by,city,source_url,start_date,end_date) values($1,$2,'Melbourne','https://example.com/outside','2030-12-16','2030-12-16')",[scheduled,enc]),/within assignment/);
  await db.exec('reset role');const afterDates=await existing();assert.deepEqual(afterDates.events,beforeDates.events);assert.deepEqual(afterDates.payments,beforeDates.payments);assert.deepEqual(afterDates.proofs,beforeDates.proofs);
+ {
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221001900_in_app_notifications.sql',import.meta.url),'utf8'));
+ assert.equal((await db.query('select * from ed_v1_notifications')).rows.length,0);
+ await as(sup);
+ const notified=(await db.query<{id:string}>("select ed_v1_create_assignment('Notification test','2032-01-05','2032-01-09',$1,'2031-12-22','2031-12-28') as id",[enc])).rows[0].id;
+ await as(enc);let notes=(await db.query<any>('select * from ed_v1_notifications')).rows;
+ assert.equal(notes.length,1);assert.equal(notes[0].kind,'assignment_created');assert.equal(notes[0].recipient_id,enc);
+ await assert.rejects(()=>db.query("insert into ed_v1_notifications(recipient_id,actor_id,source_key,batch_id,target,kind,message) values($1,$2,'fake',$3,'events','fake','fake')",[sup,enc,notified]),/permission denied/);
+ await assert.rejects(()=>db.query("select ed_v1_notify($1,null,null,'supervisor','events','all','fake','fake','fake')",[notified]),/permission denied/);
+ const encNote=notes[0].id;
+ await as(sup);await db.query('select ed_v1_read_notifications($1)',[encNote]);assert.equal((await db.query('select * from ed_v1_notifications')).rows.length,0);
+ await as(enc);assert.equal((await db.query<any>('select read_at from ed_v1_notifications where id=$1',[encNote])).rows[0].read_at,null);
+ await db.query('select ed_v1_read_notifications($1)',[encNote]);assert((await db.query<any>('select read_at from ed_v1_notifications where id=$1',[encNote])).rows[0].read_at);
+ // Private saves generate no supervisor notifications.
+ for(const city of ['Melbourne','Perth','Houston','London','Brisbane','Sydney','Phoenix','Adelaide'])for(let n=0;n<5;n++)await db.query("insert into ed_v1_events(batch_id,created_by,city,source_url,title,description,venue,start_date,end_date,categories) values($1,$2,$3,$4,'Notification dummy','Fictional','Dummy Hall','2032-01-05','2032-01-05',array['Family'])",[notified,enc,city,`https://example.com/notify/${city}/${n}`]);
+ await as(sup);assert.equal((await db.query('select * from ed_v1_notifications')).rows.length,0);
+ await as(enc);const notifyEvents=(await db.query<any>('select * from ed_v1_events where batch_id=$1 order by id',[notified])).rows;
+ await db.query('select ed_v1_submit_batch($1,$2::jsonb)',[notified,JSON.stringify(notifyEvents.map(e=>({id:e.id,version:e.version})))]);
+ await as(sup);notes=(await db.query<any>('select * from ed_v1_notifications')).rows;assert.equal(notes.length,1);assert.equal(notes[0].kind,'batch_submitted');
+ const event=(await db.query<any>("select * from ed_v1_events where batch_id=$1 and city='Melbourne' order by id limit 1",[notified])).rows[0];
+ await db.query("select ed_v1_review_event($1,$2,'request_changes','Clarify the venue',null)",[event.id,event.version]);
+ await as(enc);notes=(await db.query<any>('select * from ed_v1_notifications')).rows;assert.equal(notes.length,2);assert(notes.some(n=>n.kind==='request_changes'&&n.event_id===event.id));
+ let returned=(await db.query<any>('select * from ed_v1_events where id=$1',[event.id])).rows[0];
+ await db.query("select ed_v1_review_event($1,$2,'save_correction','',$3::jsonb)",[event.id,returned.version,JSON.stringify({...returned,venue:'Corrected Hall'})]);
+ await as(sup);assert.equal((await db.query('select * from ed_v1_notifications')).rows.length,1);
+ await as(enc);returned=(await db.query<any>('select * from ed_v1_events where id=$1',[event.id])).rows[0];
+ await db.query("select ed_v1_review_event($1,$2,'resubmit','',$3::jsonb)",[event.id,returned.version,JSON.stringify({...returned,venue:'Corrected Hall'})]);
+ await as(sup);assert.equal((await db.query("select * from ed_v1_notifications where kind='resubmit'")).rows.length,1);
+ const cityExpected=(await db.query<any>("select id,version from ed_v1_events where batch_id=$1 and city='Melbourne'",[notified])).rows;
+ await db.query("select ed_v1_bulk_approve($1,'Melbourne',$2::jsonb)",[notified,JSON.stringify(cityExpected)]);
+ await assert.rejects(()=>db.query("select ed_v1_bulk_approve($1,'Melbourne',$2::jsonb)",[notified,JSON.stringify(cityExpected)]),/No events awaiting review/);
+ await as(enc);assert.equal((await db.query("select * from ed_v1_notifications where kind='city_approved'")).rows.length,1);assert.equal((await db.query("select * from ed_v1_notifications where kind='approve'")).rows.length,0);
+ await as(sup);const single=(await db.query<any>("select * from ed_v1_events where batch_id=$1 and city='Perth' limit 1",[notified])).rows[0];await db.query("select ed_v1_review_event($1,$2,'approve','',null)",[single.id,single.version]);
+ await as(enc);assert.equal((await db.query("select * from ed_v1_notifications where kind='approve'")).rows.length,1);
+ await as(sup);await db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/notification')",[event.id]);
+ await as(enc);assert.equal((await db.query("select * from ed_v1_notifications where kind='publication_recorded'")).rows.length,1);
+ const notifyProof=notified+'/notify.png';await db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1)",[notifyProof]);
+ await db.query("select ed_v1_save_payment($1,0,300,'PHP',null,null,false)",[notified]);
+ await db.query("select ed_v1_save_payment($1,1,300,'PHP','2032-01-01',$2,true)",[notified,notifyProof]);
+ await db.query("select ed_v1_save_payment($1,2,300,'PHP','2032-01-01',$2,true)",[notified,notifyProof]);
+ await as(sup);assert.equal((await db.query("select * from ed_v1_notifications where kind='payment_received'")).rows.length,1);assert.equal((await db.query("select * from ed_v1_notifications where kind='payment_updated'")).rows.length,1);
+ await db.query("select ed_v1_set_working_period($1,'2031-12-23','2031-12-29','2031-12-22','2031-12-28')",[notified]);
+ await archive(notified,true,false);await archive(notified,false,true);
+ await as(enc);assert.equal((await db.query("select * from ed_v1_notifications where kind='working_period_updated'")).rows.length,1);assert.equal((await db.query("select * from ed_v1_notifications where kind in ('assignment_archived','assignment_restored')")).rows.length,2);
+ await db.query('select ed_v1_read_notifications(null)');assert.equal((await db.query('select * from ed_v1_notifications where read_at is null')).rows.length,0);
+ // Failed actions roll back notifications too; historic links survive target removal.
+ await as(sup);await db.exec('begin');const beforeRollback=(await db.query('select * from ed_v1_notifications')).rows.length;
+ await db.query("select ed_v1_create_assignment('Rolled back','2033-01-01','2033-01-05',$1)",[enc]);await db.exec('rollback');assert.equal((await db.query('select * from ed_v1_notifications')).rows.length,beforeRollback);
+ await archive(notified,true,false);await db.query("select ed_v1_delete_assignment($1,'start','Notification test')",[notified]);await db.query('delete from storage.objects where name=$1',[notifyProof]);await db.query("select ed_v1_delete_assignment($1,'finish','Notification test')",[notified]);
+ await as(enc);assert((await db.query('select * from ed_v1_notifications where batch_id=$1',[notified])).rows.length>0);
+ }
  }finally{await db.close();}
 });
