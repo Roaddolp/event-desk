@@ -62,5 +62,22 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await review('approve');
  await as(enc);await assert.rejects(()=>review('save_correction','',correction),/Only returned/);
  assert.equal((await db.query('select * from ed_v1_review_history where event_id=$1',[target])).rows.length,3);
+
+ await db.exec('reset role');
+ await db.exec('alter table auth.users add column email text');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221000400_weekly_assignments.sql',import.meta.url),'utf8'));
+ const createAssignment=(label='[DUMMY] New week',start='2027-01-16',end='2027-01-20',owner=enc)=>db.query<{id:string}>('select ed_v1_create_assignment($1,$2,$3,$4) as id',[label,start,end,owner]);
+ await as(enc);await assert.rejects(()=>createAssignment(),/Supervisor only/);
+ await assert.rejects(()=>db.query('select * from ed_v1_assignment_encoders()'),/Supervisor only/);
+ await as(sup);assert.equal((await db.query('select * from ed_v1_assignment_encoders()')).rows.length,2);
+ await assert.rejects(()=>createAssignment(' '),/assignment label/);
+ await assert.rejects(()=>createAssignment('Invalid','2027-01-20','2027-01-16'),/valid date range/);
+ await assert.rejects(()=>createAssignment('Invalid','2027-01-16','2027-01-20',sup),/authorized encoder/);
+ const newBatch=(await createAssignment()).rows[0].id;
+ await assert.rejects(()=>createAssignment(),/overlapping/);
+ await assert.rejects(()=>createAssignment('Overlap','2027-01-20','2027-01-22'),/overlapping/);
+ assert.equal((await db.query('select * from ed_v1_events where batch_id=$1',[newBatch])).rows.length,0);
+ await as(enc);assert.equal((await db.query('select id from ed_v1_batches where id=$1',[newBatch])).rows.length,1);
+ await assert.rejects(()=>db.query("insert into ed_v1_batches(label,start_date,end_date,assigned_to) values('Forged','2027-02-01','2027-02-05',$1)",[enc]),/permission denied/);
  }finally{await db.close();}
 });
