@@ -149,5 +149,19 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await as(other);await assert.rejects(()=>db.query('select * from ed_v1_batch_progress($1)',[newBatch]),/Assignment unavailable/);
  await as(enc);await assert.rejects(()=>db.query("select ed_v1_save_payment($1,2,100,'USD','2027-01-21',$2,true)",[newBatch,proofPath]),/payment_currency_peso_only/);
  assert.equal((await db.query('select currency from ed_v1_payments where batch_id=$1',[newBatch])).rows[0].currency,'PHP');
+
+ await db.exec('reset role');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221000900_facebook_page_links.sql',import.meta.url),'utf8'));
+ const addLink=(url='https://www.facebook.com/dummy-page')=>db.query<{id:string}>("select ed_v1_save_facebook(null,0,'Melbourne',$1,'Dummy page',true) as id",[url]);
+ await as(enc);await assert.rejects(()=>addLink(),/Supervisor only/);
+ await as(sup);await assert.rejects(()=>addLink('https://facebook.com.attacker.invalid/page'),/check constraint/);
+ const linkId=(await addLink()).rows[0].id;
+ await assert.rejects(()=>addLink(),/duplicate key/);
+ await as(enc);assert.equal((await db.query('select * from ed_v1_facebook_links')).rows.length,1);
+ await assert.rejects(()=>db.query("update ed_v1_facebook_links set label='Forged'"),/permission denied/);
+ await as(sup);await db.query("select ed_v1_save_facebook($1,1,'Melbourne','https://www.facebook.com/dummy-page','Dummy page',false)",[linkId]);
+ assert.equal((await db.query<{active:boolean}>('select active from ed_v1_facebook_links where id=$1',[linkId])).rows[0].active,false);
+ await assert.rejects(()=>db.query("select ed_v1_save_facebook($1,1,'Melbourne','https://www.facebook.com/dummy-page','Stale',true)",[linkId]),/Link changed/);
+ await db.query("select ed_v1_save_facebook($1,2,'Melbourne','https://www.facebook.com/dummy-page','Dummy page',true)",[linkId]);
  }finally{await db.close();}
 });

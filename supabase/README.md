@@ -38,6 +38,12 @@ private-draft progress, to the assigned encoder or supervisor. Draft contents st
 protected by existing event RLS. Percentages use the forty-event assignment target.
 Payments are now PHP-only; migration stops if a foreign-currency record exists
 rather than relabeling its amount. Existing PHP amounts and proof paths are retained.
+
+Facebook page links are shared per city across assignments. Existing members may
+read links; only supervisors can add/edit/archive/restore via the version-checked
+RPC. Duplicate city/URL pairs and non-HTTPS-facebook.com URLs are rejected. Archive
+is reversible; links are not deleted. This is a reference list, not a publishing
+integration, and does not verify whether a URL points to an actual Facebook page.
 No reset, automatic rollback, seed, or configuration push is performed. A database
 change can succeed before a later site deployment fails; prefer additive changes
 compatible with the previous app version. Credentials stay in GitHub Secrets.
