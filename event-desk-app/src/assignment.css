@@ -1,0 +1,11 @@
+.assignment-panel{display:block;background:#fff;border:1px solid #d6e2dd;border-radius:10px;padding:26px;margin-bottom:20px}
+.assignment-panel h2{margin-bottom:6px}
+.assignment-panel>div>p{color:#637c70;font-size:14px;margin-bottom:18px}
+.assignment-panel form{width:100%;max-width:760px;margin-top:24px;padding-top:24px;border-top:1px solid #dce7df}
+.assignment-panel fieldset{display:grid;gap:20px}
+.assignment-panel label{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:14px;font-weight:600;color:#23433b}
+.assignment-panel input,.assignment-panel select{display:block;width:100%;min-width:0;max-width:none;margin:0}
+.assignment-panel .twocol{gap:20px}
+.assignment-panel form p{font-size:13px;line-height:1.6;color:#637c70;background:#f4f8f6;border-radius:8px;padding:14px 16px}
+.assignment-panel form button{justify-self:start}
+@media(max-width:760px){.assignment-panel{padding:20px}.assignment-panel .twocol{grid-template-columns:1fr;gap:20px}.assignment-panel form button{width:100%}}
