@@ -6,6 +6,10 @@ export type EventRecord={id:string;batch_id:string;created_by:string;city:string
 export type Draft=Pick<EventRecord,'city'|'title'|'source_url'|'description'|'venue'|'start_date'|'end_date'|'categories'>;
 export type EventFilter='all'|'drafts'|'incomplete'|'ready'|'awaiting_review'|'changes_requested'|'approved'|'missing_facebook'|'facebook_recorded';
 export const EVENT_FILTERS:Record<EventFilter,string>={all:'All events',drafts:'Not submitted (private drafts)',incomplete:'Drafts with missing details',ready:'Drafts with required details',awaiting_review:'Awaiting review',changes_requested:'Changes requested',approved:'Approved',missing_facebook:'Approved — missing Facebook link',facebook_recorded:'Facebook link recorded'};
+export function availableEventFilters(role:Role,submitted:boolean):EventFilter[]{
+ if(role==='supervisor')return ['all','awaiting_review','changes_requested','approved','missing_facebook','facebook_recorded'];
+ return submitted?['all','awaiting_review','changes_requested','approved']:['all','incomplete','ready'];
+}
 export function eventMatches(e:EventRecord,filter:EventFilter,published:ReadonlySet<string>){switch(filter){case 'all':return true;case 'drafts':return e.status==='draft';case 'incomplete':return e.status==='draft'&&missing(e).length>0;case 'ready':return e.status==='draft'&&missing(e).length===0;case 'awaiting_review':return e.status==='submitted'&&(e.review_state??'pending')==='pending';case 'changes_requested':return e.status==='submitted'&&e.review_state==='changes_requested';case 'approved':return e.status==='submitted'&&e.review_state==='approved';case 'missing_facebook':return e.status==='submitted'&&e.review_state==='approved'&&!published.has(e.id);case 'facebook_recorded':return e.status==='submitted'&&published.has(e.id);}}
 export function reviewComplete(events:EventRecord[]){return events.length===40&&events.every(e=>e.status==='submitted'&&e.review_state==='approved');}
 export function blank(city='Melbourne'):Draft{return {city,title:'',source_url:'',description:'',venue:'',start_date:null,end_date:null,categories:[]};}
