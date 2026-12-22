@@ -96,5 +96,27 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and review_state='approved'",[id])).rows.length,39);
  assert.equal((await db.query("select id from ed_v1_events where id=$1 and review_state='changes_requested'",[returned.id])).rows.length,1);
  await assert.rejects(()=>bulk(pending),/No events awaiting review/);
+
+ await db.exec('reset role');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221000600_city_bulk_approval.sql',import.meta.url),'utf8'));
+ const fixtureId=(await db.query<{id:string}>("select id from ed_v1_batches where label like '[DUMMY] Automated%'")).rows[0].id;
+ await as(enc);
+ const fixtureSnapshot=(await db.query('select id,version from ed_v1_events where batch_id=$1',[fixtureId])).rows;
+ await db.query('select ed_v1_submit_batch($1,$2::jsonb)',[fixtureId,JSON.stringify(fixtureSnapshot)]);
+ await as(sup);
+ let melbourne=(await db.query<any>("select id,version from ed_v1_events where batch_id=$1 and city='Melbourne' order by id",[fixtureId])).rows;
+ await db.query("select ed_v1_review_event($1,$2,'request_changes','Correct this',null)",[melbourne[0].id,melbourne[0].version]);
+ await db.query("select ed_v1_review_event($1,$2,'approve','',null)",[melbourne[1].id,melbourne[1].version]);
+ const citySnapshot=melbourne.slice(2);
+ const cityApprove=(city:string,list:unknown)=>db.query<{n:number}>('select ed_v1_bulk_approve($1,$2,$3::jsonb) as n',[fixtureId,city,JSON.stringify(list)]);
+ await assert.rejects(()=>cityApprove('All cities',citySnapshot),/Choose one/);
+ await assert.rejects(()=>cityApprove('Perth',citySnapshot),/Review list changed/);
+ await assert.rejects(()=>cityApprove('Melbourne',citySnapshot.map((e,i)=>i===0?{...e,version:0}:e)),/Review list changed/);
+ await as(enc);await assert.rejects(()=>cityApprove('Melbourne',citySnapshot),/Supervisor only/);
+ await as(sup);assert.equal((await cityApprove('Melbourne',citySnapshot)).rows[0].n,3);
+ assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and city<>'Melbourne' and review_state='pending'",[fixtureId])).rows.length,35);
+ assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and city='Melbourne' and review_state='approved'",[fixtureId])).rows.length,4);
+ assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and review_state='changes_requested'",[fixtureId])).rows.length,1);
+ await assert.rejects(()=>cityApprove('Melbourne',citySnapshot),/No events awaiting review/);
  }finally{await db.close();}
 });
