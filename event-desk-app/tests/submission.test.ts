@@ -163,5 +163,12 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query<{active:boolean}>('select active from ed_v1_facebook_links where id=$1',[linkId])).rows[0].active,false);
  await assert.rejects(()=>db.query("select ed_v1_save_facebook($1,1,'Melbourne','https://www.facebook.com/dummy-page','Stale',true)",[linkId]),/Link changed/);
  await db.query("select ed_v1_save_facebook($1,2,'Melbourne','https://www.facebook.com/dummy-page','Dummy page',true)",[linkId]);
+
+ await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221001000_publishing_records.sql',import.meta.url),'utf8'));
+ const publish=(event:string)=>db.query("select ed_v1_record_publication($1,'https://www.facebook.com/example/posts/123','Dummy group','2027-01-21')",[event]);
+ await as(enc);await assert.rejects(()=>publish(target),/Supervisor only/);
+ await as(sup);await assert.rejects(()=>publish(returned.id),/Approve the event/);
+ await publish(target);await assert.rejects(()=>publish(target),/duplicate key/);
+ await as(enc);assert.equal((await db.query('select * from ed_v1_publications')).rows.length,1);
  }finally{await db.close();}
 });
