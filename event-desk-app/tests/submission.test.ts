@@ -281,5 +281,34 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.deepEqual(await existing(),preservedAfterEmail);
  await as(enc);await assert.rejects(()=>db.query('select * from ed_v1_payment_followup_contacts($1)',[id]),/permission denied/);
  await assert.rejects(()=>db.query('select * from ed_v1_payment_reminders'),/permission denied/);
+ await db.exec('reset role');
+ const beforeDates=await existing();
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221001800_assignment_working_period.sql',import.meta.url),'utf8'));
+ const migratedDates=await existing();
+ assert(migratedDates.batches.every((b:any)=>b.working_start_date===null&&b.working_end_date===null));
+ assert.deepEqual(migratedDates.events,beforeDates.events);assert.deepEqual(migratedDates.payments,beforeDates.payments);
+ for(const b of migratedDates.batches as any[]){const old=beforeDates.batches.find((x:any)=>x.id===b.id) as any;assert.deepEqual(b.start_date,old.start_date);assert.deepEqual(b.end_date,old.end_date);}
+ const setWork=(start:string|null,end:string|null,expectedStart:string|null=null,expectedEnd:string|null=null)=>db.query('select ed_v1_set_working_period($1,$2,$3,$4,$5)',[id,start,end,expectedStart,expectedEnd]);
+ await as(enc);await assert.rejects(()=>setWork('2026-12-21','2026-12-27'),/Supervisor only/);
+ await as(sup);await assert.rejects(()=>setWork('2026-12-21',null),/both working dates/);
+ await assert.rejects(()=>setWork('2026-12-27','2026-12-21'),/valid order/);
+ await setWork('2026-12-21','2026-12-27');
+ await assert.rejects(()=>setWork('2026-12-28','2027-01-03'),/changed/);
+ await setWork(null,null,'2026-12-21','2026-12-27');
+ await archive(id,true,false);await assert.rejects(()=>setWork('2026-12-21','2026-12-27'),/read-only/);await archive(id,false,true);
+ const createWithWork=(label:string,start:string|null,end:string|null)=>db.query<{id:string}>("select ed_v1_create_assignment($1,'2031-01-06','2031-01-10',$2,$3::date,$4::date) as id",[label,enc,start,end]);
+ await as(enc);await assert.rejects(()=>createWithWork('Denied',null,null),/Supervisor only/);
+ await as(sup);await assert.rejects(()=>createWithWork('Invalid working dates','2030-12-22',null),/both working dates/);
+ assert.equal((await db.query("select id from ed_v1_batches where label='Invalid working dates'")).rows.length,0);
+ const scheduled=(await createWithWork('Advance batch','2030-12-16','2030-12-22')).rows[0].id;
+ const scheduledBatch=(await db.query<any>('select * from ed_v1_batches where id=$1',[scheduled])).rows[0];
+ assert.equal(new Date(scheduledBatch.start_date).toISOString().slice(0,10),'2031-01-06');assert.equal(new Date(scheduledBatch.working_start_date).toISOString().slice(0,10),'2030-12-16');
+ // Existing four-argument creation remains compatible and leaves working dates empty.
+ const later=(await db.query<{id:string}>("select ed_v1_create_assignment('Future unscheduled','2031-01-13','2031-01-17',$1) as id",[enc])).rows[0].id;
+ assert.equal((await db.query<any>('select * from ed_v1_batches where id=$1',[later])).rows[0].working_start_date,null);
+ await as(enc);assert.equal(new Date((await db.query<any>('select * from ed_v1_batches where id=$1',[scheduled])).rows[0].working_start_date).toISOString().slice(0,10),'2030-12-16');
+ await assert.rejects(()=>db.query("update ed_v1_batches set working_start_date='2030-12-01' where id=$1",[scheduled]),/permission denied/);
+ await assert.rejects(()=>db.query("insert into ed_v1_events(batch_id,created_by,city,source_url,start_date,end_date) values($1,$2,'Melbourne','https://example.com/outside','2030-12-16','2030-12-16')",[scheduled,enc]),/within assignment/);
+ await db.exec('reset role');const afterDates=await existing();assert.deepEqual(afterDates.events,beforeDates.events);assert.deepEqual(afterDates.payments,beforeDates.payments);assert.deepEqual(afterDates.proofs,beforeDates.proofs);
  }finally{await db.close();}
 });
