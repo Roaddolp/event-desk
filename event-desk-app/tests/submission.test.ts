@@ -361,5 +361,12 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await archive(notified,true,false);await db.query("select ed_v1_delete_assignment($1,'start','Notification test')",[notified]);await db.query('delete from storage.objects where name=$1',[notifyProof]);await db.query("select ed_v1_delete_assignment($1,'finish','Notification test')",[notified]);
  await as(enc);assert((await db.query('select * from ed_v1_notifications where batch_id=$1',[notified])).rows.length>0);
  }
+ await db.exec('reset role');const oldNotifications=(await db.query('select * from ed_v1_notifications order by id')).rows;
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221002000_reduce_encoder_notifications.sql',import.meta.url),'utf8'));
+ assert.deepEqual((await db.query('select * from ed_v1_notifications order by id')).rows,oldNotifications);
+ await as(sup);await db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/no-notification')",[target]);await archive(id,true,false);await archive(id,false,true);
+ await db.exec('reset role');assert.deepEqual((await db.query('select * from ed_v1_notifications order by id')).rows,oldNotifications);
+ await as(sup);await db.query("select ed_v1_set_working_period($1,'2026-12-21','2026-12-27',null,null)",[id]);
+ await as(enc);assert((await db.query("select * from ed_v1_notifications where batch_id=$1 and kind='working_period_updated'",[id])).rows.length>0);
  }finally{await db.close();}
 });
