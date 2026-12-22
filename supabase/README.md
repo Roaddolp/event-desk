@@ -20,6 +20,17 @@ come from existing memberships. Creation locks the encoder membership row and
 rejects overlapping inclusive date ranges. New batches have no events and remain
 development-only. Existing batches are not edited or deleted. The batch selector
 labels a batch Completed when all 40 events are approved; otherwise it is Active.
+
+Payments: one record per batch, encoder-owned editing, supervisor read-only.
+Paid requires a positive amount, currency, date received and a stored proof.
+The private proof bucket accepts JPG/PNG/PDF up to 5 MB. Unique upload names avoid
+overwriting existing proofs. Proof viewing uses 60-second signed links; anyone
+holding that link can read it until expiry. Do not share links outside the team.
+Save retries retain an uploaded path, but interrupted uploads may leave unlinked
+files; cleanup and proof deletion are not automated. Previous files and payment
+snapshots are preserved. No external transfers or notifications are performed.
+Local tests simulate the Storage catalog/RLS; actual hosted upload enforcement and
+signed-link behavior must be checked with dummy files after deployment.
 No reset, automatic rollback, seed, or configuration push is performed. A database
 change can succeed before a later site deployment fails; prefer additive changes
 compatible with the previous app version. Credentials stay in GitHub Secrets.

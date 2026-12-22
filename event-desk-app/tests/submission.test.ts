@@ -118,5 +118,26 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and city='Melbourne' and review_state='approved'",[fixtureId])).rows.length,4);
  assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and review_state='changes_requested'",[fixtureId])).rows.length,1);
  await assert.rejects(()=>cityApprove('Melbourne',citySnapshot),/No events awaiting review/);
+
+ await db.exec('reset role');
+ // Minimal Storage catalog fixture. Hosted Storage enforces MIME/size at upload time.
+ await db.exec("create schema storage;create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text);alter table storage.objects enable row level security;grant usage on schema storage to authenticated;grant select,insert on storage.objects to authenticated;");
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221000700_batch_payments.sql',import.meta.url),'utf8'));
+ const savePayment=(paid:boolean,proof:string|null=null,expected=0)=>db.query("select ed_v1_save_payment($1,$2,100.50,'PHP','2027-01-21',$3,$4)",[newBatch,expected,proof,paid]);
+ await as(sup);await assert.rejects(()=>savePayment(false),/Assigned encoder only/);
+ await assert.rejects(()=>db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1)",[newBatch+'/forbidden.png']),/row-level security/);
+ await as(enc);await assert.rejects(()=>savePayment(true),/Date received and proof/);
+ const proofPath=newBatch+'/fictional.png';
+ await db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1)",[proofPath]);
+ await savePayment(false,proofPath);
+ await assert.rejects(()=>savePayment(true,proofPath),/Payment changed/);
+ await assert.rejects(()=>savePayment(true,id+'/other.png',1),/Upload a proof/);
+ await savePayment(true,proofPath,1);
+ await assert.rejects(()=>savePayment(false,proofPath,2),/cannot be unmarked/);
+ await as(sup);assert.equal((await db.query('select paid from ed_v1_payments where batch_id=$1',[newBatch])).rows[0].paid,true);
+ assert.equal((await db.query('select * from storage.objects where name=$1',[proofPath])).rows.length,1);
+ await assert.rejects(()=>db.query('update ed_v1_payments set paid=false'),/permission denied/);
+ await as(other);assert.equal((await db.query('select * from ed_v1_payments where batch_id=$1',[newBatch])).rows.length,0);
+ assert.equal((await db.query('select * from storage.objects where name=$1',[proofPath])).rows.length,0);
  }finally{await db.close();}
 });
