@@ -233,7 +233,7 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
 
  await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221001400_payment_reminders.sql',import.meta.url),'utf8'));
  await db.query("update auth.users set email='dummy-encoder@example.com' where id=$1",[enc]);await db.query("update auth.users set email='dummy-supervisor@example.com' where id=$1",[sup]);
- const {candidatesSQL}=await import('../scripts/payment-reminder-core.mjs');
+ const candidatesSQL=`select b.id,b.label,b.dummy_only,b.start_date::text,b.end_date::text,p.amount,m.user_id as recipient_id,lower(u.email) as recipient_email from public.ed_v1_batches b left join public.ed_v1_payments p on p.batch_id=b.id join public.ed_test_members m on (m.role='supervisor' or (m.role='encoder' and m.user_id=b.assigned_to)) join auth.users u on u.id=m.user_id where b.submitted_at is not null and b.submitted_at<=now() and b.archived_at is null and b.deletion_started_at is null and not coalesce(p.paid,false) and u.email is not null order by b.id,m.user_id`;
  assert.equal((await db.query(candidatesSQL)).rows.length,2);
  await as(sup);await assert.rejects(()=>db.query('select * from ed_v1_payment_followup_contacts($1)',[id]),/Assigned encoder only/);
  await archive(id,true,false);await db.exec('reset role');assert.equal((await db.query(candidatesSQL)).rows.length,0);
@@ -276,5 +276,10 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,delivery_kind,status) values($1,$2,'2027-01-03','dummy_test','attempting')",[id,enc]);
  await assert.rejects(()=>db.query("insert into ed_v1_payment_reminders(batch_id,recipient_id,sunday,delivery_kind,status) values($1,$2,'2027-01-03','dummy_test','attempting')",[id,enc]),/duplicate key/);
  assert.equal((await db.query('select * from ed_v1_payment_reminders where batch_id=$1',[id])).rows.length,2);
+ const preservedAfterEmail=await existing();
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221001700_retire_payment_email_system.sql',import.meta.url),'utf8'));
+ assert.deepEqual(await existing(),preservedAfterEmail);
+ await as(enc);await assert.rejects(()=>db.query('select * from ed_v1_payment_followup_contacts($1)',[id]),/permission denied/);
+ await assert.rejects(()=>db.query('select * from ed_v1_payment_reminders'),/permission denied/);
  }finally{await db.close();}
 });
