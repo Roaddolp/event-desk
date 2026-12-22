@@ -79,5 +79,22 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query('select * from ed_v1_events where batch_id=$1',[newBatch])).rows.length,0);
  await as(enc);assert.equal((await db.query('select id from ed_v1_batches where id=$1',[newBatch])).rows.length,1);
  await assert.rejects(()=>db.query("insert into ed_v1_batches(label,start_date,end_date,assigned_to) values('Forged','2027-02-01','2027-02-05',$1)",[enc]),/permission denied/);
+
+ await db.exec('reset role');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221000500_bulk_approval.sql',import.meta.url),'utf8'));
+ await as(sup);
+ const returned=(await db.query<any>("select * from ed_v1_events where batch_id=$1 and review_state='pending' limit 1",[id])).rows[0];
+ await db.query("select ed_v1_review_event($1,$2,'request_changes','Fix venue',null)",[returned.id,returned.version]);
+ const pending=(await db.query<{id:string;version:number}>("select id,version from ed_v1_events where batch_id=$1 and review_state='pending' order by id",[id])).rows;
+ const bulk=(list:unknown)=>db.query<{n:number}>('select ed_v1_bulk_approve($1,$2::jsonb) as n',[id,JSON.stringify(list)]);
+ assert.equal(pending.length,38);
+ await as(enc);await assert.rejects(()=>bulk(pending),/Supervisor only/);
+ await as(sup);await assert.rejects(()=>bulk(pending.slice(1)),/Review list changed/);
+ await assert.rejects(()=>bulk(pending.map((e,i)=>i===0?{...e,version:0}:e)),/Review list changed/);
+ assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and review_state='approved'",[id])).rows.length,1);
+ assert.equal((await bulk(pending)).rows[0].n,38);
+ assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and review_state='approved'",[id])).rows.length,39);
+ assert.equal((await db.query("select id from ed_v1_events where id=$1 and review_state='changes_requested'",[returned.id])).rows.length,1);
+ await assert.rejects(()=>bulk(pending),/No events awaiting review/);
  }finally{await db.close();}
 });
