@@ -170,5 +170,10 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await as(sup);await assert.rejects(()=>publish(returned.id),/Approve the event/);
  await publish(target);await assert.rejects(()=>publish(target),/duplicate key/);
  await as(enc);assert.equal((await db.query('select * from ed_v1_publications')).rows.length,1);
+
+ await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221001100_link_only_publication.sql',import.meta.url),'utf8'));
+ await as(enc);await assert.rejects(()=>db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/456')",[target]),/Supervisor only/);
+ await as(sup);await db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/456')",[target]);
+ assert.equal((await db.query('select * from ed_v1_publications where event_id=$1',[target])).rows.length,2);
  }finally{await db.close();}
 });
