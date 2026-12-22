@@ -3,7 +3,7 @@ import type {SupabaseClient} from '@supabase/supabase-js';
 import {CATEGORIES,missing,validateDraft,type EventRecord,type Role,type Batch,type Draft} from './domain';
 import './review.css';
 export const reviewLabel=(e:EventRecord)=>e.status==='draft'?'Private draft':e.review_state==='approved'?'Approved':e.review_state==='changes_requested'?'Changes requested':'Awaiting review';
-export function publishingText(e:EventRecord){return `${e.title}\n\n${e.description}\n\nCity: ${e.city}\nVenue: ${e.venue}\nDates: ${e.start_date} to ${e.end_date}\nCategories: ${e.categories.join(', ')}\nSource: ${e.source_url}`;}
+export function publishingText(e:EventRecord){const date=e.start_date?e.start_date.split('-').reverse().join('/'):'';return `${e.city}\n\nTitle: ${e.title}\n\nDescription: ${e.description}\n\n!date ${date}\n\nFor more information, visit us here: ${e.source_url}\n\nType of Event: ${e.categories.join(', ')}`;}
 type History={id:string;action:string;feedback:string;created_at:string};
 export function ReviewPanel({event:e,role,client,batch,onChanged}:{event:EventRecord;role:Role;client:SupabaseClient|null;batch:Batch;onChanged:()=>Promise<void>}){
  const [feedback,setFeedback]=useState(''),[draft,setDraft]=useState<Draft>({...e}),[history,setHistory]=useState<History[]>([]),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[copy,setCopy]=useState('');
