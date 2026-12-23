@@ -392,5 +392,27 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  cityActivity=(await db.query<any>('select * from ed_v1_city_activity($1)',[later])).rows.filter(a=>a.city==='Melbourne');
  assert.equal(cityActivity.length,2);assert.equal(cityActivity[0].kind,'publication_recorded');assert.equal(cityActivity[0].event_id,melbourneExpected[0].id);assert.equal(cityActivity[1].kind,'city_approved');
  assert(cityActivity.every(a=>a.occurred_at&&a.activity_id));
+ {
+ await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221002200_encoder_city_activity.sql',import.meta.url),'utf8'));
+ await as(sup);await assert.rejects(()=>db.query('select * from ed_v1_encoder_city_activity($1)',[scheduled]),/Assigned encoder only/);
+ await as(enc);assert.equal((await db.query('select * from ed_v1_encoder_city_activity($1)',[scheduled])).rows.length,0);
+ const draft=(await db.query<any>("insert into ed_v1_events(batch_id,created_by,city,source_url,title) values($1,$2,'Melbourne','https://example.com/private-activity','Private draft title') returning *",[scheduled,enc])).rows[0];
+ let activity=(await db.query<any>('select * from ed_v1_encoder_city_activity($1)',[scheduled])).rows;
+ assert.equal(activity.length,1);assert.equal(activity[0].kind,'draft_saved');assert.equal(activity[0].title,'Private draft title');
+ await db.query('update ed_v1_events set title=title where id=$1',[draft.id]);assert.equal((await db.query('select * from ed_v1_private_activity where event_id=$1',[draft.id])).rows.length,1);
+ await as(sup);assert.equal((await db.query('select * from ed_v1_private_activity')).rows.length,0);assert.equal((await db.query('select * from ed_v1_city_activity($1)',[scheduled])).rows.length,0);
+ const pendingEvent=(await db.query<any>("select * from ed_v1_events where batch_id=$1 and review_state='pending' limit 1",[later])).rows[0];
+ await db.query("select ed_v1_review_event($1,$2,'request_changes','Please clarify the venue.',null)",[pendingEvent.id,pendingEvent.version]);
+ await as(enc);let current=(await db.query<any>('select * from ed_v1_events where id=$1',[pendingEvent.id])).rows[0];
+ activity=(await db.query<any>('select * from ed_v1_encoder_city_activity($1)',[later])).rows;assert(activity.some(a=>a.kind==='attention'&&a.feedback==='Please clarify the venue.'));
+ await db.query("select ed_v1_review_event($1,$2,'save_correction','',$3::jsonb)",[current.id,current.version,JSON.stringify({...current,venue:'Private corrected venue'})]);
+ activity=(await db.query<any>('select * from ed_v1_encoder_city_activity($1)',[later])).rows;assert(activity.some(a=>a.kind==='correction_saved'));
+ for(const city of ['Melbourne','Perth','Houston','London','Brisbane','Sydney','Phoenix','Adelaide'])assert(activity.filter(a=>a.city===city&&a.kind!=='attention').length<=2);
+ current=(await db.query<any>('select * from ed_v1_events where id=$1',[pendingEvent.id])).rows[0];
+ await db.query("select ed_v1_review_event($1,$2,'resubmit','',$3::jsonb)",[current.id,current.version,JSON.stringify({...current,venue:'Private corrected venue'})]);
+ activity=(await db.query<any>('select * from ed_v1_encoder_city_activity($1)',[later])).rows;assert(activity.some(a=>a.kind==='resubmit'));assert(!activity.some(a=>a.kind==='attention'&&a.feedback==='Please clarify the venue.'));
+ const laterActivity=(await db.query<any>('select * from ed_v1_encoder_city_activity($1)',[later])).rows;assert(laterActivity.some(a=>a.kind==='city_approved'&&a.event_count===5));assert(!laterActivity.some(a=>a.kind==='publication_recorded'));
+ await db.exec('reset role');await db.query("insert into ed_test_members(user_id,role) values($1,'encoder')",[other]);await as(other);await assert.rejects(()=>db.query('select * from ed_v1_encoder_city_activity($1)',[scheduled]),/Assigned encoder only/);assert.equal((await db.query('select * from ed_v1_private_activity')).rows.length,0);
+ }
  }finally{await db.close();}
 });
