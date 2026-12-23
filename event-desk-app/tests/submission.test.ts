@@ -483,5 +483,68 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query("select * from ed_v1_notifications where thread_id=$1 and read_at is null",[general])).rows.length,1);
  await db.exec('reset role');
  }
+ {
+ await db.exec('reset role');await db.exec('alter table storage.objects add column metadata jsonb');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221002500_chat_attachments.sql',import.meta.url),'utf8'));
+ const thread=async(batch:string|null)=>(await db.query<any>('select ed_v1_chat_thread($1,$2) as id',[enc,batch])).rows[0].id;
+ const fileId=(n:number)=>`aabbccdd-1234-4234-8234-${String(n).padStart(12,'0')}`;
+ const reserve=(t:string,n:number,mime='image/png',bytes=100)=>db.query<any>('select ed_v1_chat_reserve_file($1,$2,$3,$4,$5) as path',[t,fileId(n),'Proof.png',mime,bytes]);
+ const send=async(t:string,n:number,body='',attachment:string|null=fileId(n))=>(await db.query<any>('select ed_v1_chat_send($1,$2,$3,null,null,$4) as id',[t,`fedcba98-1234-4234-8234-${String(n).padStart(12,'0')}`,body,attachment])).rows[0].id;
+ const upload=(path:string,mime='image/png',bytes=100)=>db.query('insert into storage.objects(bucket_id,name,metadata) values($1,$2,$3::jsonb)',['event-desk-chat-files',path,JSON.stringify({mimetype:mime,size:bytes})]);
+ const allowed=async(path:string,action:string)=>(await db.query<any>('select ed_v1_chat_file_access($1,$2) as allowed',[path,action])).rows[0].allowed;
+ await as(sup);const general=await thread(null),assignment=await thread(later);
+ await db.exec('reset role');const paymentsBefore=(await db.query('select * from ed_v1_payments order by batch_id')).rows;
+ assert.deepEqual((await db.query("select public,file_size_limit,allowed_mime_types from storage.buckets where id='event-desk-chat-files'")).rows[0],{public:false,file_size_limit:5242880,allowed_mime_types:['image/jpeg','image/png','application/pdf']});
+ await as(sup);
+ await assert.rejects(()=>reserve(general,1,'image/svg+xml'),/JPG, PNG or PDF/);
+ await assert.rejects(()=>reserve(general,1,'image/png',5242881),/JPG, PNG or PDF/);
+ await assert.rejects(()=>reserve(general,1,'image/png',0),/JPG, PNG or PDF/);
+ const path=(await reserve(general,1)).rows[0].path;
+ assert.equal((await reserve(general,1)).rows[0].path,path);
+ await assert.rejects(()=>reserve(general,1,'application/pdf'),/retry changed/);
+ await assert.rejects(()=>send(general,1),/Finish uploading/);
+ await assert.rejects(()=>db.query('select * from ed_v1_chat_attachments'),/permission denied/);
+ await upload(path);assert(await allowed(path,'read'));assert(await allowed(path,'delete'));
+ await as(enc);assert.equal(await allowed(path,'read'),false);
+ assert.equal((await db.query('select * from storage.objects where name=$1',[path])).rows.length,0);
+ await assert.rejects(()=>upload(path),/Attachment unavailable|row-level security/);
+ await assert.rejects(()=>send(general,1),/unsent attachment/);
+ await as(sup);const msg=await send(general,1);assert.equal(await send(general,1),msg);
+ await assert.rejects(()=>send(general,1,'Changed caption'),/Retry content changed/);
+ await assert.rejects(()=>send(general,2,'Duplicate file',fileId(1)),/unsent attachment/);
+ assert.equal(await allowed(path,'delete'),false);
+ assert.equal((await db.query('delete from storage.objects where name=$1 returning name',[path])).rows.length,0);
+ await assert.rejects(()=>db.query('select ed_v1_chat_cancel_file($1)',[fileId(1)]),/cannot be removed/);
+ await as(enc);assert(await allowed(path,'read'));
+ const page=(await db.query<any>('select * from ed_v1_chat_page($1,null)',[general])).rows;
+ assert.equal(page[0].body,'');assert.equal(page[0].attachment.path,path);assert.equal(page[0].attachment.name,'Proof.png');
+ await db.query('select ed_v1_chat_send($1,$2,$3,$4)',[general,'fedcba98-1234-4234-8234-999999999999','Received, thanks',msg]);
+ assert.equal((await db.query<any>('select * from ed_v1_chat_page($1,null)',[general])).rows[0].reply_preview,'Proof.png');
+ await as(other);assert.equal(await allowed(path,'read'),false);assert.equal((await db.query('select * from storage.objects where name=$1',[path])).rows.length,0);
+ await assert.rejects(()=>db.query('select ed_v1_chat_file_status($1)',[fileId(1)]),/Attachment unavailable/);
+ await assert.rejects(()=>reserve(general,3),/Conversation unavailable/);
+ await as(enc);const ownPath=(await reserve(assignment,3,'application/pdf')).rows[0].path;
+ await upload(ownPath,'application/pdf');await assert.rejects(()=>send(general,3),/unsent attachment/);
+ await send(assignment,3,'Payment proof');
+ await db.exec('reset role');assert.deepEqual((await db.query('select * from ed_v1_payments order by batch_id')).rows,paymentsBefore);await as(enc);
+ const cancelPath=(await reserve(assignment,4)).rows[0].path;await upload(cancelPath);
+ await assert.rejects(()=>db.query('select ed_v1_chat_cancel_file($1)',[fileId(4)]),/Remove the uploaded file/);
+ await db.query('delete from storage.objects where name=$1',[cancelPath]);await db.query('select ed_v1_chat_cancel_file($1)',[fileId(4)]);
+ const mismatch=(await reserve(assignment,5)).rows[0].path;await upload(mismatch,'image/png',99);await assert.rejects(()=>send(assignment,5),/Finish uploading/);
+ // Permanent deletion inventories sent and unsent chat files; General remains untouched.
+ await as(sup);await archive(later,true,false);
+ const archivedPath=(await reserve(assignment,6)).rows[0].path;await upload(archivedPath);await send(assignment,6);
+ const impact=(await db.query<any>("select ed_v1_delete_assignment($1,'preview') as result",[later])).rows[0].result;
+ assert.equal(impact.chat_files,3);assert(impact.chat_paths.includes(ownPath));assert(impact.chat_paths.includes(mismatch));
+ const label=(await db.query<any>('select label from ed_v1_batches where id=$1',[later])).rows[0].label;
+ await db.query("select ed_v1_delete_assignment($1,'start',$2)",[later,label]);
+ await assert.rejects(()=>reserve(assignment,7),/Conversation unavailable/);
+ await assert.rejects(()=>upload(archivedPath),/Attachment unavailable|row-level security/);
+ await assert.rejects(()=>db.query("select ed_v1_delete_assignment($1,'finish',$2)",[later,label]),/Chat attachment cleanup incomplete/);
+ for(const file of impact.chat_paths)await db.query('delete from storage.objects where name=$1',[file]);
+ await db.query("select ed_v1_delete_assignment($1,'finish',$2)",[later,label]);
+ assert.equal((await db.query('select * from storage.objects where name=$1',[path])).rows.length,1);
+ await db.exec('reset role');assert.equal((await db.query('select * from ed_v1_chat_attachments where thread_id=$1',[assignment])).rows.length,0);
+ }
  }finally{await db.close();}
 });
