@@ -368,5 +368,29 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await db.exec('reset role');assert.deepEqual((await db.query('select * from ed_v1_notifications order by id')).rows,oldNotifications);
  await as(sup);await db.query("select ed_v1_set_working_period($1,'2026-12-21','2026-12-27',null,null)",[id]);
  await as(enc);assert((await db.query("select * from ed_v1_notifications where batch_id=$1 and kind='working_period_updated'",[id])).rows.length>0);
+ await db.exec('reset role');
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221002100_city_saved_activity.sql',import.meta.url),'utf8'));
+ await as(enc);await assert.rejects(()=>db.query('select * from ed_v1_city_activity($1)',[id]),/Supervisor only/);
+ await as(sup);const historical=(await db.query<any>('select * from ed_v1_city_activity($1)',[id])).rows;
+ assert(historical.length>0&&historical.length<=16);
+ for(const city of ['Melbourne','Perth','Houston','London','Brisbane','Sydney','Phoenix','Adelaide'])assert(historical.filter(a=>a.city===city).length<=2);
+ assert.equal((await db.query('select * from ed_v1_city_activity($1)',[later])).rows.length,0);
+ await assert.rejects(()=>db.query('select * from ed_v1_city_activity($1)',[fixtureId]),/Assignment unavailable/);
+ // Existing private test batch has no history until its normal validated submission.
+ await as(enc);
+ for(const city of ['Melbourne','Perth','Houston','London','Brisbane','Sydney','Phoenix','Adelaide'])for(let n=0;n<5;n++)await db.query("insert into ed_v1_events(batch_id,created_by,city,source_url,title,description,venue,start_date,end_date,categories) values($1,$2,$3,$4,'Saved history test','Fictional','Dummy Hall','2031-01-13','2031-01-13',array['Family'])",[later,enc,city,`https://example.com/history/${city}/${n}`]);
+ await as(sup);assert.equal((await db.query('select * from ed_v1_city_activity($1)',[later])).rows.length,0);
+ await as(enc);const historySnapshot=(await db.query<any>('select id,version from ed_v1_events where batch_id=$1',[later])).rows;
+ await db.query('select ed_v1_submit_batch($1,$2::jsonb)',[later,JSON.stringify(historySnapshot)]);
+ await as(sup);let cityActivity=(await db.query<any>('select * from ed_v1_city_activity($1)',[later])).rows;
+ assert.equal(cityActivity.length,8);assert(cityActivity.every(a=>a.kind==='batch_submitted'&&a.title===null));
+ const melbourneExpected=(await db.query<any>("select id,version from ed_v1_events where batch_id=$1 and city='Melbourne'",[later])).rows;
+ await db.query("select ed_v1_bulk_approve($1,'Melbourne',$2::jsonb)",[later,JSON.stringify(melbourneExpected)]);
+ cityActivity=(await db.query<any>('select * from ed_v1_city_activity($1)',[later])).rows.filter(a=>a.city==='Melbourne');
+ assert.equal(cityActivity.length,2);assert.equal(cityActivity[0].kind,'city_approved');assert.equal(cityActivity[0].event_count,5);assert.equal(cityActivity.filter(a=>a.kind==='approve').length,0);
+ await db.query("select ed_v1_record_post_link($1,'https://www.facebook.com/example/posts/saved-history')",[melbourneExpected[0].id]);
+ cityActivity=(await db.query<any>('select * from ed_v1_city_activity($1)',[later])).rows.filter(a=>a.city==='Melbourne');
+ assert.equal(cityActivity.length,2);assert.equal(cityActivity[0].kind,'publication_recorded');assert.equal(cityActivity[0].event_id,melbourneExpected[0].id);assert.equal(cityActivity[1].kind,'city_approved');
+ assert(cityActivity.every(a=>a.occurred_at&&a.activity_id));
  }finally{await db.close();}
 });
