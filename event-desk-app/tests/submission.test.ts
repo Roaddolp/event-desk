@@ -414,5 +414,38 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  const laterActivity=(await db.query<any>('select * from ed_v1_encoder_city_activity($1)',[later])).rows;assert(laterActivity.some(a=>a.kind==='city_approved'&&a.event_count===5));assert(!laterActivity.some(a=>a.kind==='publication_recorded'));
  await db.exec('reset role');await db.query("insert into ed_test_members(user_id,role) values($1,'encoder')",[other]);await as(other);await assert.rejects(()=>db.query('select * from ed_v1_encoder_city_activity($1)',[scheduled]),/Assigned encoder only/);assert.equal((await db.query('select * from ed_v1_private_activity')).rows.length,0);
  }
+ {
+ await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221002300_text_chat_foundation.sql',import.meta.url),'utf8'));
+ const thread=async(encoder:string|null,batch:string|null)=>(await db.query<{id:string}>('select ed_v1_chat_thread($1,$2) as id',[encoder,batch])).rows[0].id;
+ const page=(t:string,before:number|null=null)=>db.query<any>('select * from ed_v1_chat_page($1,$2)',[t,before]);
+ const send=async(t:string,nonce:string,body:string,reply:number|null=null,event:string|null=null)=>(await db.query<{id:number}>('select ed_v1_chat_send($1,$2,$3,$4,$5) as id',[t,nonce,body,reply,event])).rows[0].id;
+ await as(enc);const general=await thread(null,null),assignment=await thread(null,later),privateThread=await thread(null,scheduled);
+ assert.equal(await thread(null,null),general);assert.equal(await thread(null,later),assignment);
+ await assert.rejects(()=>db.query('select * from ed_v1_chat_messages'),/permission denied/);
+ const nonce='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';const first=await send(general,nonce,'Hello supervisor');
+ assert.equal(await send(general,nonce,'Hello supervisor'),first);await assert.rejects(()=>send(general,nonce,'Changed text'),/Retry content changed/);
+ await assert.rejects(()=>send(assignment,nonce,'Hello supervisor'),/Retry content changed/);
+ await assert.rejects(()=>send(general,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',' \n\t '),/Enter a message/);
+ await assert.rejects(()=>send(general,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','x'.repeat(4001)),/Enter a message/);
+ await as(sup);assert.equal(await thread(enc,null),general);const reply=await send(general,'cccccccc-cccc-4ccc-8ccc-cccccccccccc','Hello encoder',first);
+ assert.equal((await page(general)).rows[0].reply_to,first);assert.equal((await page(general)).rows[0].reply_preview,'Hello supervisor');
+ const submittedEvent=(await db.query<any>('select id from ed_v1_events where batch_id=$1 limit 1',[later])).rows[0].id;
+ await send(assignment,'dddddddd-dddd-4ddd-8ddd-dddddddddddd','Please clarify this event',null,submittedEvent);
+ assert((await page(assignment)).rows[0].event_title);
+ await assert.rejects(()=>send(assignment,'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','Wrong reply',reply),/Reply must belong/);
+ await assert.rejects(()=>send(general,'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','General reference',null,submittedEvent),/submitted event/);
+ await as(enc);const privateEvent=(await db.query<any>('select id from ed_v1_events where batch_id=$1 limit 1',[scheduled])).rows[0].id;
+ await assert.rejects(()=>send(privateThread,'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','Private reference',null,privateEvent),/submitted event/);
+ await as(other);await assert.rejects(()=>page(general),/Conversation unavailable/);await assert.rejects(()=>thread(enc,null),/Conversation unavailable/);await assert.rejects(()=>send(assignment,'ffffffff-ffff-4fff-8fff-ffffffffffff','Unauthorized'),/Conversation unavailable/);
+ await as(enc);for(let n=0;n<55;n++)await send(general,`12345678-1234-4234-8234-${String(n).padStart(12,'0')}`,'History '+n);
+ const latest=(await page(general)).rows;assert.equal(latest.length,50);assert(latest.every((m,i)=>!i||Number(m.id)<Number(latest[i-1].id)));
+ const older=(await page(general,latest.at(-1).id)).rows;assert.equal(older.length,7);assert(!older.some(m=>latest.some(x=>x.id===m.id)));
+ await as(sup);await archive(scheduled,true,false);
+ await as(enc);await send(privateThread,'99999999-9999-4999-8999-999999999999','Payment clarification on archived batch');assert.equal((await page(privateThread)).rows.length,1);
+ await as(sup);const impact=(await db.query<any>("select ed_v1_delete_assignment($1,'preview') as result",[scheduled])).rows[0].result;assert.equal(impact.chat_messages,1);
+ await db.query("select ed_v1_delete_assignment($1,'start','Advance batch')",[scheduled]);await db.query("select ed_v1_delete_assignment($1,'finish','Advance batch')",[scheduled]);
+ await assert.rejects(()=>page(privateThread),/Conversation unavailable/);assert.equal((await page(general)).rows.length,50);
+ await db.exec('reset role');assert.equal((await db.query('select * from ed_v1_chat_messages where thread_id=$1',[privateThread])).rows.length,0);
+ }
  }finally{await db.close();}
 });
