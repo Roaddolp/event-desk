@@ -447,5 +447,41 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await assert.rejects(()=>page(privateThread),/Conversation unavailable/);assert.equal((await page(general)).rows.length,50);
  await db.exec('reset role');assert.equal((await db.query('select * from ed_v1_chat_messages where thread_id=$1',[privateThread])).rows.length,0);
  }
+ {
+ await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221002400_chat_unread_and_live_signals.sql',import.meta.url),'utf8'));
+ const thread=async(batch:string|null)=>(await db.query<any>('select ed_v1_chat_thread($1,$2) as id',[enc,batch])).rows[0].id;
+ const send=async(t:string,n:number)=>(await db.query<any>('select ed_v1_chat_send($1,$2,$3) as id',[t,`87654321-1234-4234-8234-${String(n).padStart(12,'0')}`,'Live test '+n])).rows[0].id;
+ const count=async(t:string)=>Number((await db.query<any>('select unread_count from ed_v1_chat_inbox where thread_id=$1',[t])).rows[0]?.unread_count??0);
+ const read=(t:string,ids:any[])=>db.query('select ed_v1_chat_read($1,$2::bigint[])',[t,ids]);
+ await as(enc);const general=await thread(null),assignment=await thread(later);
+ assert.equal(await count(general),0); // Rollout does not turn historic messages into new alerts.
+ const first=await send(general,1),second=await send(general,2);
+ assert.equal(await send(general,2),second);assert.equal(await count(general),0);
+ await as(sup);assert.equal(await count(general),2);
+ assert.equal((await db.query("select * from ed_v1_notifications where thread_id=$1 and read_at is null",[general])).rows.length,1);
+ await assert.rejects(()=>db.query('update ed_v1_chat_inbox set unread_count=0'),/permission denied/);
+ await assert.rejects(()=>db.query('select * from ed_v1_chat_seen'),/permission denied/);
+ assert.deepEqual((await db.query<any>('select * from ed_v1_chat_destination($1)',[general])).rows[0],{batch_id:null,encoder_id:enc});
+ const historical=(await db.query<any>('select * from ed_v1_chat_page($1,null)',[general])).rows.find(m=>Number(m.id)<Number(first));
+ await read(general,[historical.id]);assert.equal(await count(general),2);
+ await read(general,[first]);assert.equal(await count(general),1);
+ await read(general,[first]);assert.equal(await count(general),1); // Repeated acknowledgements are harmless.
+ await as(enc);const third=await send(general,3),separate=await send(assignment,4);
+ await as(sup);await read(general,[second,separate]);assert.equal(await count(general),1);assert.equal(await count(assignment),1);
+ // Neither a different thread nor a message arriving after the loaded page is acknowledged.
+ await db.query('select ed_v1_read_notifications(null)');assert.equal(await count(general),1);
+ await read(general,[third]);assert.equal(await count(general),0);
+ assert.equal((await db.query("select * from ed_v1_notifications where thread_id=$1 and read_at is null",[general])).rows.length,0);
+ const response=await send(general,5);assert.equal(await count(general),0);
+ await as(enc);assert.equal(await count(general),1);await read(general,[response]);assert.equal(await count(general),0);
+ await as(other);assert.equal((await db.query('select * from ed_v1_chat_inbox')).rows.length,0);
+ await assert.rejects(()=>read(general,[third]),/Conversation unavailable/);
+ await assert.rejects(()=>db.query('select * from ed_v1_chat_destination($1)',[general]),/Conversation unavailable/);
+ await as(sup);await assert.rejects(()=>read(general,Array(51).fill(first)),/at most 50/);
+ await read(assignment,[separate]);assert.equal(await count(assignment),0);
+ await as(enc);await send(general,6);await as(sup);assert.equal(await count(general),1);
+ assert.equal((await db.query("select * from ed_v1_notifications where thread_id=$1 and read_at is null",[general])).rows.length,1);
+ await db.exec('reset role');
+ }
  }finally{await db.close();}
 });
