@@ -546,5 +546,37 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query('select * from storage.objects where name=$1',[path])).rows.length,1);
  await db.exec('reset role');assert.equal((await db.query('select * from ed_v1_chat_attachments where thread_id=$1',[assignment])).rows.length,0);
  }
+ {
+ // Reproduce Storage's caller-RLS probe followed by a privileged write without JWT claims.
+ await as(sup);const general=(await db.query<any>('select ed_v1_chat_thread($1,null) as id',[enc])).rows[0].id;
+ const file='eeddccbb-1234-4234-8234-000000000020',unused='eeddccbb-1234-4234-8234-000000000021';
+ const reserve=async(t:string,f:string)=>(await db.query<any>("select ed_v1_chat_reserve_file($1,$2,'Storage test.png','image/png',100) as path",[t,f])).rows[0].path;
+ const upload=(path:string)=>db.query("insert into storage.objects(bucket_id,name,metadata) values('event-desk-chat-files',$1,'{\"mimetype\":\"image/png\",\"size\":100}')",[path]);
+ const storageContext=async()=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub','',false)");};
+ const path=await reserve(general,file);
+ await db.exec('begin');await upload(path);await db.exec('rollback'); // Caller authorization probe succeeds.
+ await storageContext();await assert.rejects(()=>upload(path),/Attachment unavailable/); // Original trigger blocks the actual write.
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221002600_fix_chat_storage_guard.sql',import.meta.url),'utf8'));
+ await upload(path);
+ await as(other);assert.equal((await db.query('select * from storage.objects where name=$1',[path])).rows.length,0);await assert.rejects(()=>upload(path),/row-level security/);
+ await as(sup);assert.equal((await db.query<any>('select ed_v1_chat_file_status($1) as status',[file])).rows[0].status.uploaded,true);
+ await db.query("select ed_v1_chat_send($1,'eeddccbb-1234-4234-8234-000000000022','',null,null,$2)",[general,file]);
+ await as(enc);assert.equal((await db.query('select * from storage.objects where name=$1',[path])).rows.length,1);
+ await storageContext();await assert.rejects(()=>db.query('delete from storage.objects where name=$1',[path]),/sent attachment cannot be removed/);
+ await as(sup);const unusedPath=await reserve(general,unused);await storageContext();await upload(unusedPath);
+ await as(other);assert.equal((await db.query('delete from storage.objects where name=$1 returning name',[unusedPath])).rows.length,0);
+ await storageContext();await db.query('delete from storage.objects where name=$1',[unusedPath]);await as(sup);await db.query('select ed_v1_chat_cancel_file($1)',[unused]);
+ // Privileged writes still honor the deletion barrier, and cleanup can remove sent files.
+ const batch=(await db.query<any>("select ed_v1_create_assignment('Storage deletion test','2034-01-01','2034-01-05',$1) as id",[enc])).rows[0].id;
+ const thread=(await db.query<any>('select ed_v1_chat_thread(null,$1) as id',[batch])).rows[0].id;
+ const sentFile='eeddccbb-1234-4234-8234-000000000023',lateFile='eeddccbb-1234-4234-8234-000000000024';
+ const sentPath=await reserve(thread,sentFile),latePath=await reserve(thread,lateFile);
+ await storageContext();await upload(sentPath);await as(sup);
+ await db.query("select ed_v1_chat_send($1,'eeddccbb-1234-4234-8234-000000000025','',null,null,$2)",[thread,sentFile]);
+ await archive(batch,true,false);await db.query("select ed_v1_delete_assignment($1,'start','Storage deletion test')",[batch]);
+ await storageContext();await assert.rejects(()=>upload(latePath),/Assignment unavailable/);await db.query('delete from storage.objects where name=$1',[sentPath]);
+ await as(sup);await db.query("select ed_v1_delete_assignment($1,'finish','Storage deletion test')",[batch]);
+ await db.exec('reset role');
+ }
  }finally{await db.close();}
 });
