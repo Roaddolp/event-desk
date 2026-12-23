@@ -578,5 +578,43 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await as(sup);await db.query("select ed_v1_delete_assignment($1,'finish','Storage deletion test')",[batch]);
  await db.exec('reset role');
  }
+ {
+ await db.exec('reset role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221002700_chat_payment_proof_source.sql',import.meta.url),'utf8'));
+ await as(sup);
+ const create=async(label:string,owner:string,start:string,end:string)=>(await db.query<any>("select ed_v1_create_assignment($1,$3,$4,$2) as id",[label,owner,start,end])).rows[0].id;
+ const batch=await create('Chat payment test',enc,'2035-01-01','2035-01-05'),wrong=await create('Another payment batch',enc,'2035-01-08','2035-01-12'),othersBatch=await create('Other encoder payment batch',other,'2035-01-01','2035-01-05');
+ const thread=(await db.query<any>('select ed_v1_chat_thread(null,$1) as id',[batch])).rows[0].id;
+ const file='abcddcba-1234-4234-8234-000000000001',unsent='abcddcba-1234-4234-8234-000000000002';
+ const reserve=async(f:string)=>(await db.query<any>("select ed_v1_chat_reserve_file($1,$2,'Payment screenshot.png','image/png',100) as path",[thread,f])).rows[0].path;
+ const sourcePath=await reserve(file);await reserve(unsent);
+ await db.query("insert into storage.objects(bucket_id,name,metadata) values('event-desk-chat-files',$1,'{\"mimetype\":\"image/png\",\"size\":100}')",[sourcePath]);
+ await db.query("select ed_v1_chat_send($1,'abcddcba-1234-4234-8234-000000000003','Proof for this batch',null,null,$2)",[thread,file]);
+ const prepare=(f:string,b:string|null)=>db.query<any>('select ed_v1_chat_payment_source($1,$2) as source',[f,b]);
+ await assert.rejects(()=>prepare(file,batch),/Assigned encoder only/);
+ await as(other);await assert.rejects(()=>prepare(file,batch),/active assignment/);await assert.rejects(()=>prepare(file,othersBatch),/attachment unavailable/);
+ await as(enc);await assert.rejects(()=>prepare(file,wrong),/conversation assignment/);await assert.rejects(()=>prepare(unsent,batch),/Send the attachment/);
+ await assert.rejects(()=>prepare(file,null),/active assignment/);
+ await db.exec('reset role');const payments=(await db.query('select * from ed_v1_payments order by batch_id')).rows,histories=(await db.query('select * from ed_v1_payment_history order by id')).rows,alerts=(await db.query('select * from ed_v1_notifications order by id')).rows;
+ await as(enc);let source=(await prepare(file,batch)).rows[0].source;
+ assert.equal(source.batch_id,batch);assert.equal(source.source_path,sourcePath);assert.equal(source.expected_version,0);assert.equal(source.previous_proof,null);assert.equal(source.copied,false);assert(source.target_path.startsWith(batch+'/chat-'));
+ await db.exec('reset role');assert.deepEqual((await db.query('select * from ed_v1_payments order by batch_id')).rows,payments);assert.deepEqual((await db.query('select * from ed_v1_payment_history order by id')).rows,histories);assert.deepEqual((await db.query('select * from ed_v1_notifications order by id')).rows,alerts);
+ await as(enc);await db.query("insert into storage.objects(bucket_id,name,metadata) values('event-desk-payment-proofs',$1,'{\"mimetype\":\"image/png\",\"size\":100}')",[source.target_path]);
+ source=(await prepare(file,batch)).rows[0].source;assert(source.copied);assert.equal((await db.query('select * from ed_v1_payments where batch_id=$1',[batch])).rows.length,0);
+ await assert.rejects(()=>db.query("select ed_v1_save_payment($1,0,100,'PHP',null,$2,true)",[batch,source.target_path]),/Date received and proof/);
+ const oldProof=batch+'/older-proof.png';await db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1)",[oldProof]);
+ await db.query("select ed_v1_save_payment($1,0,100,'PHP',null,$2,false)",[batch,oldProof]);
+ source=(await prepare(file,batch)).rows[0].source;assert.equal(source.expected_version,1);assert.equal(source.previous_proof,oldProof);
+ let p=(await db.query<any>('select * from ed_v1_payments where batch_id=$1',[batch])).rows[0];assert.equal(p.proof_path,oldProof);assert.equal(p.paid,false);assert.equal(p.received_on,null);
+ await assert.rejects(()=>db.query("select ed_v1_save_payment($1,0,250,'PHP','2034-12-23',$2,true)",[batch,source.target_path]),/Payment changed/);
+ await db.query("select ed_v1_save_payment($1,1,250,'PHP','2034-12-23',$2,true)",[batch,source.target_path]);
+ p=(await db.query<any>('select * from ed_v1_payments where batch_id=$1',[batch])).rows[0];assert.equal(p.proof_path,source.target_path);assert.equal(p.paid,true);assert.equal(Number(p.amount),250);
+ // General attachments require an explicit owned active batch; no cross-encoder selection.
+ const generalFile='eeddccbb-1234-4234-8234-000000000020';const general=(await prepare(generalFile,wrong)).rows[0].source;assert.equal(general.batch_id,wrong);assert.equal(general.expected_version,0);
+ await assert.rejects(()=>prepare(generalFile,othersBatch),/active assignment/);
+ await as(sup);await archive(batch,true,false);await as(enc);await assert.rejects(()=>prepare(file,batch),/active assignment/);
+ await as(sup);await db.query("select ed_v1_delete_assignment($1,'start','Chat payment test')",[batch]);await as(enc);await assert.rejects(()=>prepare(file,batch),/active assignment/);
+ await as(sup);assert.equal((await db.query('select * from storage.objects where name=$1',[source.target_path])).rows.length,1); // Saved copy remains in the payment bucket.
+ await db.exec('reset role');
+ }
  }finally{await db.close();}
 });
