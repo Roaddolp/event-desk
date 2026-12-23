@@ -1,3 +1,5 @@
+import {PaymentFollowup} from './PaymentFollowup';
+import {paymentStatus} from './payment-status';
 import {useRecoveredField,useClearForm,RecoveryNote} from './FormRecovery';
 import {useEffect,useRef,useState} from 'react';
 import type {SupabaseClient} from '@supabase/supabase-js';
@@ -45,7 +47,8 @@ export function PaymentPanel({client,batch,role}:{client:SupabaseClient;batch:Ba
  }
  async function view(proof:string){setError('');setProofUrl('');const r=await client.storage.from(PAYMENT_BUCKET).createSignedUrl(proof,60);if(!alive.current)return;if(r.error)setError(r.error.message);else setProofUrl(r.data.signedUrl);}
  return <section className="assignment-panel payment-panel"><h2>Payment summary</h2>
-  <div className="payment-summary-grid"><div><span>Status</span><strong>{record?.paid?'Paid':record?'Not marked paid':'No record'}</strong></div><div><span>Amount · PHP</span><strong>{record?new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'}).format(Number(record.amount)):'—'}</strong></div><div><span>Date received</span><strong>{record?.received_on?record.received_on.split('-').reverse().join('/'):'—'}</strong></div></div>
+  <div className="payment-summary-grid"><div><span>Status</span><strong>{paymentStatus(!!batch.submitted_at,!!record?.paid,!!record)}</strong></div><div><span>Amount · PHP</span><strong>{record?new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'}).format(Number(record.amount)):'—'}</strong></div><div><span>Date received</span><strong>{record?.received_on?record.received_on.split('-').reverse().join('/'):'—'}</strong></div></div>
+  {batch.submitted_at&&<p>Submitted: {new Date(batch.submitted_at).toLocaleString('en-GB',{timeZone:'Asia/Manila'})} PHT</p>}
   {record?.proof_path&&<button disabled={busy} onClick={()=>void view(record.proof_path!)}>View saved proof</button>}
   {proofUrl&&<p><a href={proofUrl} target="_blank" rel="noopener noreferrer">Open private proof (link expires in 60 seconds)</a></p>}
   {canEdit?<form onSubmit={e=>{e.preventDefault();void save(record?.paid??false);}}><h3>Payment details</h3><RecoveryNote/>
@@ -58,6 +61,7 @@ export function PaymentPanel({client,batch,role}:{client:SupabaseClient;batch:Ba
     {path&&path!==record?.proof_path&&<button type="button" onClick={()=>void view(path)}>View selected proof</button>}
     <div className="payment-actions"><button type="submit">{busy?'Saving…':'Save payment details'}</button>{!record?.paid&&<button type="button" className="primary" disabled={!amount||!date||(!file&&!path)} onClick={()=>{if(confirm('Confirm you received this payment and mark it paid?'))void save(true);}}>Mark as paid</button>}</div>
    </fieldset></form>:<p className="payment-readonly">Read-only payment record. Only the assigned encoder can update payments in active assignments.</p>}
+  {loaded&&<PaymentFollowup key={batch.id+String(record?.paid)} client={client} batch={batch} role={role} paid={!!record?.paid}/> }
   {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}
  </section>;
 }

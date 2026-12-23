@@ -616,5 +616,41 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await as(sup);assert.equal((await db.query('select * from storage.objects where name=$1',[source.target_path])).rows.length,1); // Saved copy remains in the payment bucket.
  await db.exec('reset role');
  }
+ {
+ await db.exec('reset role;create role service_role');await db.exec(await readFile(new URL('../../supabase/migrations/20261221002800_manual_payment_followups.sql',import.meta.url),'utf8'));
+ const service=async()=>{await db.exec('reset role;set role service_role');};
+ const configure=(list:string[])=>db.query('select ed_v1_followup_configure($1::text[])',[list]);
+ const uid=(n:number)=>`ccccdddd-1234-4234-8234-${String(n).padStart(12,'0')}`;
+ const prepare=(n:number)=>db.query<any>('select ed_v1_followup_prepare($1,$2) as result',[followupBatch,uid(n)]);
+ const claim=(n:number)=>db.query<any>('select ed_v1_followup_claim($1,$2) as result',[uid(n),enc]);
+ const finish=(n:number,status:string,code:string|null=null)=>db.query('select ed_v1_followup_finish($1,$2,$3)',[uid(n),status,code]);
+ await as(sup);const followupBatch=(await db.query<any>("select ed_v1_create_assignment('Manual follow-up test','2036-01-01','2036-01-05',$1) as id",[enc])).rows[0].id;
+ await as(enc);await assert.rejects(()=>prepare(1),/active submitted batch/);
+ for(const city of ['Melbourne','Perth','Houston','London','Brisbane','Sydney','Phoenix','Adelaide'])for(let n=0;n<5;n++)await db.query("insert into ed_v1_events(batch_id,created_by,city,source_url,title,description,venue,start_date,end_date,categories) values($1,$2,$3,$4,'Dummy follow-up','Fictional','Dummy Hall','2036-01-01','2036-01-01',array['Family'])",[followupBatch,enc,city,`https://example.com/manual-email/${city}/${n}`]);
+ const events=(await db.query('select id,version from ed_v1_events where batch_id=$1',[followupBatch])).rows;await db.query('select ed_v1_submit_batch($1,$2::jsonb)',[followupBatch,JSON.stringify(events)]);
+ await as(sup);const notes=(await db.query<any>("select * from ed_v1_notifications where batch_id=$1 and kind='batch_submitted'",[followupBatch])).rows;assert.equal(notes.length,1);assert.match(notes[0].message,/Awaiting payment/);
+ await assert.rejects(()=>prepare(1),/assigned encoder/);await as(enc);await assert.rejects(()=>prepare(1),/Dummy accounts only/);
+ await assert.rejects(()=>configure(['dummy-encoder@example.com']),/permission denied/);await assert.rejects(()=>claim(1),/permission denied/);await assert.rejects(()=>finish(1,'sent'),/permission denied/);
+ await service();await configure(['dummy-encoder@example.com','dummy-supervisor@example.com']);
+ await as(other);await assert.rejects(()=>prepare(1),/assigned encoder/);assert.equal((await db.query('select * from ed_v1_payment_followups')).rows.length,0);
+ await as(enc);const p=(await prepare(1)).rows[0].result;assert.equal(p.status,'prepared');assert.deepEqual(p.recipients,['dummy-supervisor@example.com']);assert.match(p.body,/Working period: Not scheduled/);assert.match(p.body,/Event coverage: 2036-01-01 to 2036-01-05/);assert(p.body.includes('?payment_batch='+followupBatch));assert(!p.body.includes('Overdue'));assert.equal((await prepare(1)).rows[0].result.id,p.id);
+ await assert.rejects(()=>db.query("update ed_v1_payment_followups set status='sent'"),/permission denied/);
+ await db.query('select ed_v1_followup_cancel($1)',[uid(1)]);await service();assert.equal((await claim(1)).rows[0].result.dispatch,false);
+ await as(enc);await prepare(2);await db.exec('reset role');await db.query("update ed_v1_payment_followups set created_at=now()-interval '16 minutes' where id=$1",[uid(2)]);await service();await assert.rejects(()=>claim(2),/preview expired/);
+ await as(enc);await prepare(3);await as(sup);await db.query("select ed_v1_set_working_period($1,'2035-12-22','2035-12-28',null,null)",[followupBatch]);await service();await assert.rejects(()=>claim(3),/batch\/payment changed/);
+ await as(enc);await prepare(4);await service();await configure(['dummy-encoder@example.com']);await assert.rejects(()=>claim(4),/recipient settings changed/);await configure(['dummy-encoder@example.com','dummy-supervisor@example.com']);
+ assert.equal((await claim(4)).rows[0].result.dispatch,true);assert.equal((await claim(4)).rows[0].result.dispatch,false);
+ await as(enc);await assert.rejects(()=>prepare(5),/24 hours/);await service();await finish(4,'uncertain','delivery_uncertain');await as(enc);await assert.rejects(()=>prepare(5),/24 hours/);
+ await db.exec('reset role');await db.query("update ed_v1_payment_followups set attempted_at=now()-interval '25 hours' where id=$1",[uid(4)]);
+ await as(enc);await prepare(5);await service();await claim(5);await finish(5,'failed','smtp_auth');assert.equal((await claim(5)).rows[0].result.dispatch,false);
+ await as(enc);await prepare(6);await service();await claim(6);await finish(6,'sent');await as(enc);await assert.rejects(()=>prepare(7),/24 hours/);
+ const sent=(await db.query<any>('select * from ed_v1_payment_followups where id=$1',[uid(6)])).rows[0];assert.equal(sent.status,'sent');assert(sent.sent_at);
+ await db.exec('reset role');await db.query("update ed_v1_payment_followups set attempted_at=now()-interval '25 hours' where id=$1",[uid(6)]);
+ await as(enc);await prepare(7);await as(sup);await archive(followupBatch,true,false);await service();await assert.rejects(()=>claim(7),/no longer eligible/);await as(sup);await archive(followupBatch,false,true);
+ await as(enc);const proof=followupBatch+'/manual-followup-proof.png';await db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1)",[proof]);await db.query("select ed_v1_save_payment($1,0,100,'PHP','2035-12-23',$2,true)",[followupBatch,proof]);
+ await service();await assert.rejects(()=>claim(7),/already marked paid/);await as(enc);await assert.rejects(()=>prepare(8),/already marked paid/);
+ await as(sup);assert((await db.query('select * from ed_v1_payment_followups where batch_id=$1',[followupBatch])).rows.length>=6);
+ await db.exec('reset role');
+ }
  }finally{await db.close();}
 });

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['event-desk-app/**', 'supabase/migrations/**', '.github/workflows/deploy.yml']
+    paths: ['event-desk-app/**', 'supabase/migrations/**', 'supabase/functions/**', '.github/workflows/deploy.yml']
 permissions:
   contents: read
 concurrency:
@@ -30,6 +30,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check manual email function
+        working-directory: .
+        run: deno check supabase/functions/payment-followup/index.ts
       - uses: supabase/setup-cli@v1
         with:
           version: 2.75.0
@@ -61,6 +67,33 @@ jobs:
       - name: Apply pending database migrations
         working-directory: .
         run: supabase db push --db-url "$SUPABASE_POOLER_URL" --yes
+      - name: Configure dummy-only manual email sender
+        working-directory: .
+        env:
+          GMAIL_SENDER: ${{ secrets.GMAIL_SENDER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          PAYMENT_TEST_RECIPIENTS: ${{ secrets.PAYMENT_TEST_RECIPIENTS }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          recipients = ','.join(sorted(set(x.lower() for x in re.split(r'[\s,;]+', os.environ.get('PAYMENT_TEST_RECIPIENTS', '')) if x)))
+          values = {
+              'PAYMENT_EMAIL_MODE': 'dummy',
+              'GMAIL_SENDER': os.environ.get('GMAIL_SENDER', '').strip(),
+              'GMAIL_APP_PASSWORD': re.sub(r'\s', '', os.environ.get('GMAIL_APP_PASSWORD', '')),
+              'PAYMENT_TEST_RECIPIENTS': recipients,
+          }
+          if any('\n' in v or '\r' in v for v in values.values()):
+              raise SystemExit('Invalid multiline email setting. No values logged.')
+          os.umask(0o077)
+          Path(os.environ['RUNNER_TEMP'], 'payment-email.env').write_text('\n'.join(f'{k}={v}' for k,v in values.items())+'\n')
+          PY
+          supabase secrets set --env-file "$RUNNER_TEMP/payment-email.env" --project-ref "$SUPABASE_PROJECT_ID" --yes
+      - name: Deploy manual email endpoint (no scheduled sender)
+        working-directory: .
+        # The function validates every bearer token with Auth.getUser before any RPC.
+        run: supabase functions deploy payment-followup --project-ref "$SUPABASE_PROJECT_ID" --use-api --no-verify-jwt --yes
       - name: Deploy existing Pages project
         uses: cloudflare/wrangler-action@v3
         with:

@@ -30,6 +30,8 @@ function App(){
  useEffect(()=>{const update=()=>setWorkDay(prior=>{const next=philippineDate();if(next!==prior)manualSchedule.current=false;return next;});const timer=window.setInterval(update,60000);window.addEventListener('focus',update);return()=>{window.clearInterval(timer);window.removeEventListener('focus',update);};},[]);
  const [notificationVisit,setNotificationVisit]=useState(0),[chatTarget,setChatTarget]=useState<{batchId:string|null;encoderId:string;nonce:number}|null>(null);
  const [client,setClient]=useState<SupabaseClient|null>(null),[mode,setMode]=useState<'demo'|'connected'>('demo'),[role,setRole]=useState<Role>('encoder'),[userId,setUserId]=useState('demo-encoder'),[email,setEmail]=useState('Demo encoder'),[batches,setBatches]=useState<Batch[]>([demoBatch]),[events,setEvents]=useState<EventRecord[]>(demoEvents),[archivedScope,setArchivedScope]=useState(false),[batchId,setBatchId]=useState(demoBatch.id),[city,setCity]=useState('All cities'),[eventFilter,setEventFilter]=useState<EventFilter>('all'),[publishedIds,setPublishedIds]=useState<string[]>([]),[page,setPage]=useState('Dashboard'),[configOpen,setConfigOpen]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(true),[editor,setEditor]=useState<{original?:EventRecord;draft:Draft}|null>(null),[formError,setFormError]=useState('');
+ const emailLink=useRef<string|null>(null),emailLinkRead=useRef(false);
+ if(!emailLinkRead.current){emailLinkRead.current=true;try{const param=new URL(location.href).searchParams.get('payment_batch');const saved=param??sessionStorage.getItem('event-desk-payment-link');if(saved&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(saved)){emailLink.current=saved;sessionStorage.setItem('event-desk-payment-link',saved);}}catch{}}
  const recoveryProject=(()=>{try{return role+':'+(JSON.parse(localStorage.getItem(CONFIG_KEY)||'null')?.url??'demo');}catch{return role+':demo';}})();
  const navRecoveryKey=recoveryKey(userId,recoveryProject,'navigation'),[recoveryReady,setRecoveryReady]=useState('');
  const schedule=workSchedule(batches,workDay);
@@ -54,6 +56,11 @@ function App(){
   setRecoveryReady(navRecoveryKey);
  },[mode,loaded,userId,navRecoveryKey,recoveryReady,batches,events,role,workDay]);
  useEffect(()=>{if(mode==='connected'&&loaded&&userId&&recoveryReady===navRecoveryKey)writeRecovery(recoveryStorage(),navRecoveryKey,{page,batchId:batch?.id??batchId,city,editor:editor?{originalId:editor.original?.id,originalVersion:editor.original?.version,draft:editor.draft}:null});},[mode,loaded,userId,recoveryReady,navRecoveryKey,page,batchId,batch?.id,city,editor]);
+ useEffect(()=>{
+  if(mode!=='connected'||!loaded||!userId||recoveryReady!==navRecoveryKey||!emailLink.current)return;
+  const target=batches.find(b=>b.id===emailLink.current&&!b.deletion_started_at);emailLink.current=null;try{sessionStorage.removeItem('event-desk-payment-link');const url=new URL(location.href);url.searchParams.delete('payment_batch');history.replaceState(null,'',url.pathname+url.search);}catch{}
+  if(!target){setNotice('This payment batch is no longer available to this account.');return;}setArchivedScope(!!target.archived_at);setBatchId(target.id);setPage('Payments & proof');setEditor(null);setNotificationVisit(n=>n+1);
+ },[mode,loaded,userId,recoveryReady,navRecoveryKey,batches]);
  const statusFilters=availableEventFilters(role,!!batch?.submitted_at);
  useEffect(()=>{if(loaded&&batch&&!statusFilters.includes(eventFilter))setEventFilter('all');},[loaded,role,batch?.id,batch?.submitted_at,eventFilter]);
  function clearWorkspace(){

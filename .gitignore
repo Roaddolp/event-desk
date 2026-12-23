@@ -5,6 +5,7 @@
 !/supabase/
 supabase/.temp/
 supabase/.branches/
+supabase/functions/.env*
 !/event-desk-app/
 event-desk-app/node_modules/
 event-desk-app/dist/
