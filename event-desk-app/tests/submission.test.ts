@@ -651,6 +651,16 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await service();await assert.rejects(()=>claim(7),/already marked paid/);await as(enc);await assert.rejects(()=>prepare(8),/already marked paid/);
  await as(sup);assert((await db.query('select * from ed_v1_payment_followups where batch_id=$1',[followupBatch])).rows.length>=6);
  await db.exec('reset role');
+ const fixtureBatch=(await db.query<{id:string}>("insert into ed_v1_batches(label,start_date,end_date,assigned_to) values('Week 3 DUMMY TEST','2027-01-14','2027-01-19',$1) returning id",[enc])).rows[0].id;
+ await as(sup);await archive(fixtureBatch,true,false);await db.exec('reset role');
+ const unrelated=async()=>JSON.stringify((await db.query('select to_jsonb(b) as record from ed_v1_batches b where id<>$1 order by id',[fixtureBatch])).rows);
+ const beforeFixture=await unrelated(),beforePayments=JSON.stringify((await db.query('select * from ed_v1_payments order by batch_id')).rows);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221002900_prepare_week_three_dummy_preview.sql',import.meta.url),'utf8'));
+ assert.equal(await unrelated(),beforeFixture);assert.equal(JSON.stringify((await db.query('select * from ed_v1_payments order by batch_id')).rows),beforePayments);
+ const preparedBatch=(await db.query<any>('select * from ed_v1_batches where id=$1',[fixtureBatch])).rows[0];assert.equal(preparedBatch.archived_at,null);assert(preparedBatch.submitted_at);
+ assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and status='submitted'",[fixtureBatch])).rows.length,40);
+ assert.equal((await db.query("select city from ed_v1_events where batch_id=$1 group by city having count(*)=5",[fixtureBatch])).rows.length,8);
+ assert.equal((await db.query('select * from ed_v1_payment_followups where batch_id=$1',[fixtureBatch])).rows.length,0);
  }
  }finally{await db.close();}
 });
