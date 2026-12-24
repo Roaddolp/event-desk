@@ -28,7 +28,7 @@ function App(){
  const [refreshing,setRefreshing]=useState(false),[workspaceEpoch,setWorkspaceEpoch]=useState(0);
  const [workDay,setWorkDay]=useState(()=>philippineDate()),[scheduleGroup,setScheduleGroup]=useState<WorkGroup>('current'),manualSchedule=useRef(false);
  useEffect(()=>{const update=()=>setWorkDay(prior=>{const next=philippineDate();if(next!==prior)manualSchedule.current=false;return next;});const timer=window.setInterval(update,60000);window.addEventListener('focus',update);return()=>{window.clearInterval(timer);window.removeEventListener('focus',update);};},[]);
- const [notificationVisit,setNotificationVisit]=useState(0),[chatTarget,setChatTarget]=useState<{batchId:string|null;encoderId:string;nonce:number}|null>(null);
+ const [notificationVisit,setNotificationVisit]=useState(0),[chatTarget,setChatTarget]=useState<{batchId:string|null;encoderId:string;messageId?:number|null;nonce:number}|null>(null);
  const [client,setClient]=useState<SupabaseClient|null>(null),[mode,setMode]=useState<'demo'|'connected'>('demo'),[role,setRole]=useState<Role>('encoder'),[userId,setUserId]=useState('demo-encoder'),[email,setEmail]=useState('Demo encoder'),[batches,setBatches]=useState<Batch[]>([demoBatch]),[events,setEvents]=useState<EventRecord[]>(demoEvents),[archivedScope,setArchivedScope]=useState(false),[batchId,setBatchId]=useState(demoBatch.id),[city,setCity]=useState('All cities'),[eventFilter,setEventFilter]=useState<EventFilter>('all'),[publishedIds,setPublishedIds]=useState<string[]>([]),[page,setPage]=useState('Dashboard'),[configOpen,setConfigOpen]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(true),[editor,setEditor]=useState<{original?:EventRecord;draft:Draft}|null>(null),[formError,setFormError]=useState('');
  const emailLink=useRef<string|null>(null),emailLinkRead=useRef(false);
  if(!emailLinkRead.current){emailLinkRead.current=true;try{const param=new URL(location.href).searchParams.get('payment_batch');const saved=param??sessionStorage.getItem('event-desk-payment-link');if(saved&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(saved)){emailLink.current=saved;sessionStorage.setItem('event-desk-payment-link',saved);}}catch{}}
@@ -96,7 +96,7 @@ function App(){
  },[client]);
  useEffect(()=>{if(!editor)return;const f=(e:BeforeUnloadEvent)=>{e.preventDefault();};window.addEventListener('beforeunload',f);return()=>window.removeEventListener('beforeunload',f);},[editor]);
  useEffect(()=>{if(!editor&&!configOpen)return;const prior=document.activeElement as HTMLElement|null;const dialog=document.querySelector<HTMLElement>('[role="dialog"]');if(!dialog)return;const focusable=()=>Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled)'));focusable()[0]?.focus();const trap=(e:KeyboardEvent)=>{const list=focusable();if(e.key==='Tab'&&list.length){if(e.shiftKey&&document.activeElement===list[0]){e.preventDefault();list.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===list.at(-1)){e.preventDefault();list[0].focus();}}};dialog.addEventListener('keydown',trap);return()=>{dialog.removeEventListener('keydown',trap);prior?.focus();};},[Boolean(editor),configOpen]);
- async function openNotification(item:Pick<NotificationItem,'batch_id'|'event_id'|'city'|'target'|'event_filter'|'thread_id'>){
+ async function openNotification(item:Pick<NotificationItem,'batch_id'|'event_id'|'city'|'target'|'event_filter'|'thread_id'|'chat_message_id'>){
   if(!client)return false;
   if(editor&&!confirm('Open this notification and discard unsaved event edits?'))return false;
   if(item.target==='chat'){
@@ -105,7 +105,7 @@ function App(){
    if(!expectedUser||!authGate.current.accepts(expectedUser))return false;
    if(r.error){if(r.error.code==='42501'){setNotice('This conversation is no longer available.');return true;}throw r.error;}if(!r.data?.length){setNotice('This conversation is no longer available.');return true;}
    if(r.data[0].batch_id&&!batches.some(b=>b.id===r.data[0].batch_id)){const w=await fetchWorkspace(client);if(!authGate.current.accepts(expectedUser)||w.user.id!==expectedUser)return false;setBatches(w.batches);setEvents(w.events);setPublishedIds(w.publishedIds);}
-   setChatTarget({batchId:r.data[0].batch_id,encoderId:r.data[0].encoder_id,nonce:Date.now()});setEditor(null);setPage('Messages');return true;
+   setChatTarget({batchId:r.data[0].batch_id,encoderId:r.data[0].encoder_id,messageId:item.chat_message_id,nonce:Date.now()});setEditor(null);setPage('Messages');return true;
   }
   const expectedUser=authGate.current.userId,request=seq.current;
   const w=await fetchWorkspace(client);if(request!==seq.current||!expectedUser||!authGate.current.accepts(expectedUser)||w.user.id!==expectedUser)return false;const target=w.batches.find(b=>b.id===item.batch_id);

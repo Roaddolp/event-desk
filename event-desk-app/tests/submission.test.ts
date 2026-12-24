@@ -625,6 +625,8 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  const claim=(n:number)=>db.query<any>('select ed_v1_followup_claim($1,$2) as result',[uid(n),enc]);
  const finish=(n:number,status:string,code:string|null=null)=>db.query('select ed_v1_followup_finish($1,$2,$3)',[uid(n),status,code]);
  await as(sup);const followupBatch=(await db.query<any>("select ed_v1_create_assignment('Manual follow-up test','2036-01-01','2036-01-05',$1) as id",[enc])).rows[0].id;
+ await as(enc);await assert.rejects(()=>prepare(90),/active submitted batch/);
+ assert.equal((await db.query('select * from ed_v1_payment_followups where batch_id=$1',[followupBatch])).rows.length,0);
  await as(enc);await assert.rejects(()=>prepare(1),/active submitted batch/);
  for(const city of ['Melbourne','Perth','Houston','London','Brisbane','Sydney','Phoenix','Adelaide'])for(let n=0;n<5;n++)await db.query("insert into ed_v1_events(batch_id,created_by,city,source_url,title,description,venue,start_date,end_date,categories) values($1,$2,$3,$4,'Dummy follow-up','Fictional','Dummy Hall','2036-01-01','2036-01-01',array['Family'])",[followupBatch,enc,city,`https://example.com/manual-email/${city}/${n}`]);
  const events=(await db.query('select id,version from ed_v1_events where batch_id=$1',[followupBatch])).rows;await db.query('select ed_v1_submit_batch($1,$2::jsonb)',[followupBatch,JSON.stringify(events)]);
@@ -638,16 +640,20 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  await db.query('select ed_v1_followup_cancel($1)',[uid(1)]);await service();assert.equal((await claim(1)).rows[0].result.dispatch,false);
  await as(enc);await prepare(2);await db.exec('reset role');await db.query("update ed_v1_payment_followups set created_at=now()-interval '16 minutes' where id=$1",[uid(2)]);await service();await assert.rejects(()=>claim(2),/preview expired/);
  await as(enc);await prepare(3);await as(sup);await db.query("select ed_v1_set_working_period($1,'2035-12-22','2035-12-28',null,null)",[followupBatch]);await service();await assert.rejects(()=>claim(3),/batch\/payment changed/);
- await as(enc);await prepare(4);await service();await configure(['dummy-encoder@example.com']);await assert.rejects(()=>claim(4),/recipient settings changed/);await configure(['dummy-encoder@example.com','dummy-supervisor@example.com']);
+ await as(enc);await prepare(4);await prepare(91);await service();await configure(['dummy-encoder@example.com']);await assert.rejects(()=>claim(4),/recipient settings changed/);await configure(['dummy-encoder@example.com','dummy-supervisor@example.com']);
  assert.equal((await claim(4)).rows[0].result.dispatch,true);assert.equal((await claim(4)).rows[0].result.dispatch,false);
+ await assert.rejects(()=>claim(91),/within the last 24 hours/);
  await as(enc);await assert.rejects(()=>prepare(5),/24 hours/);await service();await finish(4,'uncertain','delivery_uncertain');await as(enc);await assert.rejects(()=>prepare(5),/24 hours/);
  await db.exec('reset role');await db.query("update ed_v1_payment_followups set attempted_at=now()-interval '25 hours' where id=$1",[uid(4)]);
  await as(enc);await prepare(5);await service();await claim(5);await finish(5,'failed','smtp_auth');assert.equal((await claim(5)).rows[0].result.dispatch,false);
  await as(enc);await prepare(6);await service();await claim(6);await finish(6,'sent');await as(enc);await assert.rejects(()=>prepare(7),/24 hours/);
  const sent=(await db.query<any>('select * from ed_v1_payment_followups where id=$1',[uid(6)])).rows[0];assert.equal(sent.status,'sent');assert(sent.sent_at);
  await db.exec('reset role');await db.query("update ed_v1_payment_followups set attempted_at=now()-interval '25 hours' where id=$1",[uid(6)]);
- await as(enc);await prepare(7);await as(sup);await archive(followupBatch,true,false);await service();await assert.rejects(()=>claim(7),/no longer eligible/);await as(sup);await archive(followupBatch,false,true);
+ await as(enc);await prepare(7);await as(sup);await archive(followupBatch,true,false);await as(enc);await assert.rejects(()=>prepare(92),/active submitted batch/);await service();await assert.rejects(()=>claim(7),/no longer eligible/);await as(sup);await archive(followupBatch,false,true);
+ await as(enc);await prepare(93);await service();assert.equal((await claim(93)).rows[0].result.dispatch,true);
+ assert.equal((await db.query<any>('select ed_v1_followup_ready($1) as ready',[uid(93)])).rows[0].ready,true);
  await as(enc);const proof=followupBatch+'/manual-followup-proof.png';await db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1)",[proof]);await db.query("select ed_v1_save_payment($1,0,100,'PHP','2035-12-23',$2,true)",[followupBatch,proof]);
+ await service();assert.equal((await db.query<any>('select ed_v1_followup_ready($1) as ready',[uid(93)])).rows[0].ready,false);await finish(93,'cancelled','batch_changed');
  await service();await assert.rejects(()=>claim(7),/already marked paid/);await as(enc);await assert.rejects(()=>prepare(8),/already marked paid/);
  await as(sup);assert((await db.query('select * from ed_v1_payment_followups where batch_id=$1',[followupBatch])).rows.length>=6);
  await db.exec('reset role');
@@ -661,6 +667,35 @@ test('atomic batch RPC: role denial, incompleteness, stale preview, publication 
  assert.equal((await db.query("select id from ed_v1_events where batch_id=$1 and status='submitted'",[fixtureBatch])).rows.length,40);
  assert.equal((await db.query("select city from ed_v1_events where batch_id=$1 group by city having count(*)=5",[fixtureBatch])).rows.length,8);
  assert.equal((await db.query('select * from ed_v1_payment_followups where batch_id=$1',[fixtureBatch])).rows.length,0);
+ await db.exec(await readFile(new URL('../../supabase/migrations/20261221003000_chat_mentions_and_deletion.sql',import.meta.url),'utf8'));
+ await as(enc);const mentionThread=(await db.query<any>('select ed_v1_chat_thread(null,$1) as id',[fixtureBatch])).rows[0].id;
+ const chatSend=(key:number,text:string,mentions:string[]=[],reply:number|null=null)=>db.query<any>('select ed_v1_chat_send_mentioned($1,$2,$3,$4,null,null,$5::uuid[]) as id',[mentionThread,uid(200+key),text,reply,mentions]);
+ const plain=(await chatSend(1,'Ordinary message')).rows[0].id;
+ await as(sup);assert.equal((await db.query("select * from ed_v1_notifications where thread_id=$1 and read_at is null",[mentionThread])).rows.length,0);
+ assert.equal((await db.query<any>('select unread_count from ed_v1_chat_inbox where thread_id=$1',[mentionThread])).rows[0].unread_count,1);
+ await as(enc);await assert.rejects(()=>chatSend(2,'Invalid self mention',[enc]),/another participant/);await assert.rejects(()=>chatSend(2,'Invalid other encoder',[other]),/another participant/);
+ const mentioned=(await chatSend(3,'Please clarify',[sup])).rows[0].id;await chatSend(3,'Please clarify',[sup]);await assert.rejects(()=>chatSend(3,'Please clarify',[]),/mentions changed/);
+ await as(sup);assert.equal((await db.query("select * from ed_v1_notifications where thread_id=$1 and kind='chat_mention'",[mentionThread])).rows.length,1);
+ await assert.rejects(()=>db.query('select ed_v1_chat_delete($1)',[mentioned]),/Only your own/);
+ const response=(await chatSend(4,'Reply retained',[],mentioned)).rows[0].id;
+ await as(enc);await db.query('select ed_v1_chat_delete($1)',[mentioned]);await db.query('select ed_v1_chat_delete($1)',[mentioned]);
+ await as(sup);const tombstones=(await db.query<any>('select * from ed_v1_chat_page($1,null)',[mentionThread])).rows;
+ assert.equal(tombstones.find(m=>m.id===mentioned).body,'Message deleted');assert(tombstones.find(m=>m.id===mentioned).deleted_at);
+ assert.equal(tombstones.find(m=>m.id===response).reply_preview,'Original message deleted');
+ assert.equal((await db.query("select * from ed_v1_notifications where thread_id=$1 and kind='chat_mention' and read_at is null",[mentionThread])).rows.length,0);
+ await db.query('select ed_v1_chat_read($1,$2)',[mentionThread,[mentioned]]);assert.equal((await db.query<any>('select unread_count from ed_v1_chat_inbox where thread_id=$1',[mentionThread])).rows[0].unread_count,1);
+ await as(enc);const deleteFile=uid(999),deletePath=(await db.query<any>("select ed_v1_chat_reserve_file($1,$2,'delete-test.png','image/png',12) as path",[mentionThread,deleteFile])).rows[0].path;
+ await db.query("insert into storage.objects(bucket_id,name,metadata) values('event-desk-chat-files',$1,'{\"mimetype\":\"image/png\",\"size\":12}'::jsonb)",[deletePath]);
+ const fileMessage=(await db.query<any>("select ed_v1_chat_send_mentioned($1,$2,'File',null,null,$3,'{}') as id",[mentionThread,uid(998),deleteFile])).rows[0].id;
+ // An already staged/saved proof lives in a separate bucket and survives chat cleanup.
+ const preservedProof=fixtureBatch+'/chat-'+deleteFile+'.png';await db.query("insert into storage.objects(bucket_id,name) values('event-desk-payment-proofs',$1)",[preservedProof]);
+ await db.query('select ed_v1_chat_delete($1)',[fileMessage]);
+ await as(sup);assert.equal((await db.query<any>("select ed_v1_chat_file_access($1,'read') as allowed",[deletePath])).rows[0].allowed,false);
+ assert.equal((await db.query<any>('select * from ed_v1_chat_page($1,null)',[mentionThread])).rows.find(m=>m.id===fileMessage).attachment,null);
+ await as(enc);await assert.rejects(()=>db.query('select ed_v1_chat_payment_source($1,$2)',[deleteFile,fixtureBatch]),/Send the attachment/);
+ await db.query("delete from storage.objects where bucket_id='event-desk-chat-files' and name=$1",[deletePath]);
+ await db.exec('reset role');assert.equal((await db.query("select * from storage.objects where bucket_id='event-desk-payment-proofs' and name=$1",[preservedProof])).rows.length,1);
+ await db.exec('reset role');
  }
  }finally{await db.close();}
 });
